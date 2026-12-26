@@ -1,0 +1,3080 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Granja Modular — Gestão Inteligente para Pequenas Granjas</title>
+
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            agro: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              200: '#a7f3d0',
+              400: '#34d399',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+              900: '#064e3b'
+            },
+            night: {
+              950: '#070b14',
+              900: '#0b1120',
+              850: '#10182b',
+              800: '#131c31',
+              700: '#1e293b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Bibliotecas: Lucide Icons, Chart.js, Tone.js, QRCode.js, jsPDF -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body { font-family: 'Inter', system-ui, sans-serif; transition: background-color 0.25s ease, color 0.25s ease; }
+
+    /* Animações suaves de transição entre telas */
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-view { animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+    /* Animação das barras de som */
+    @keyframes soundWave {
+      0%, 100% { transform: scaleY(0.4); }
+      50% { transform: scaleY(1.15); }
+    }
+    .sound-bar { animation: soundWave 0.6s ease-in-out infinite; transform-origin: bottom; }
+
+    /* Scrollbar refinada */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    .dark ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.55); }
+
+    /* Cartão de métrica clicável com destaque fluido */
+    .sensor-card {
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .sensor-card:hover {
+      transform: translateY(-2px);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
+  <!-- Raiz principal da aplicação -->
+  <div id="app"></div>
+
+  <!-- Container de Notificações (Toast) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"></div>
+
+  <!-- Container de Modal (Pix, Novo Lote, Relatório) -->
+  <div id="modal-root"></div>
+
+  <script>
+    // =========================================================================
+    // 1. UTILITÁRIOS GLOBAIS E FORMATAÇÃO
+    // =========================================================================
+    const PLAN_LEVEL = { essencial: 1, produtor: 2, profissional: 3 };
+    const PLAN_LABEL = { essencial: 'Essencial', produtor: 'Produtor', profissional: 'Profissional' };
+
+    let activeCharts = [];
+    let pixTimerInterval = null;
+    let emergencySoundInterval = null;
+
+    function formatBRL(val) {
+      return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        Services.NotificationService.toast(successMsg || 'Copiado para a área de transferência!', 'success');
+      } catch (e) {
+        Services.NotificationService.toast('Não foi possível copiar automaticamente.', 'warning');
+      }
+    }
+
+    function getChartColors() {
+      const isDark = document.documentElement.classList.contains('dark');
+      return {
+        isDark,
+        text: isDark ? '#94a3b8' : '#475569',
+        grid: isDark ? 'rgba(51, 65, 85, 0.35)' : 'rgba(203, 213, 225, 0.55)',
+        tooltipBg: isDark ? '#0f172a' : '#ffffff',
+        tooltipText: isDark ? '#f1f5f9' : '#0f172a',
+        tooltipBorder: isDark ? '#334155' : '#e2e8f0'
+      };
+    }
+
+    function destroyCharts() {
+      activeCharts.forEach(ch => {
+        try { ch.destroy(); } catch (_) {}
+      });
+      activeCharts = [];
+    }
+
+    // =========================================================================
+    // 2. ESTADO CENTRAL DA APLICAÇÃO
+    // =========================================================================
+    function createInitialState() {
+      const savedTheme = localStorage.getItem('gm_theme') || 'dark';
+      const savedUser = (() => {
+        try { return JSON.parse(localStorage.getItem('gm_user') || 'null'); } catch (_) { return null; }
+      })();
+
+      return {
+        theme: savedTheme,
+        authView: 'login', // login | cadastro | recuperar
+        user: savedUser, // null = tela de login; objeto = logado
+        mobileMenuOpen: false,
+
+        // Feature Flags & Perfil
+        plan: 'profissional', // essencial | produtor | profissional (Beta R$ 0,00)
+        profile: 'poedeiras', // poedeiras | corte
+        route: 'dashboard',
+        dashWindow: '24h', // 24h | 7d | 30d
+
+        // Drill-down das caixas do dashboard
+        selectedMetric: null, // null ou id da métrica ('temp', 'umid', 'itu', 'agua', 'energia', 'clima', 'tempFundo', 'tempAgua', 'amonia', 'co2', 'umidCama', 'vazao')
+        metricWindow: '24h', // 24h | 6h | 7d
+        metricLogFilter: 'all', // all | alerts
+
+        // Emergência simulada
+        emergencyActive: false,
+
+        // Alertas Sonoros (Tone.js + Som tátil sutil de clique)
+        sound: {
+          enabled: true,
+          clickSounds: true,
+          volume: 0.75,
+          repeatSec: 8, // 0 = 1x só, 5, 8, 15
+          testingKey: null
+        },
+
+        // Telemetria ao vivo do galpão
+        telemetry: {
+          temp: 24.8,
+          umid: 63,
+          itu: 72.6,
+          aguaPct: 86,
+          acOk: true,
+          bateriaPct: 96,
+          tempFundo: 25.4,
+          tempAgua: 21.8,
+          amonia: 8.2,
+          co2: 680,
+          umidCama: 24,
+          vazao: 18.4,
+          lastUpdate: 'Agora mesmo',
+          deviceOnline: true
+        },
+
+        // Clima externo (Open-Meteo ao vivo com fallback)
+        weather: {
+          city: 'São Luís - MA',
+          lat: -2.5307,
+          lon: -44.3068,
+          temp: 29.5,
+          umid: 69,
+          vento: 16,
+          source: 'Open-Meteo (Ao Vivo)',
+          loaded: false
+        },
+
+        // Relés e Automações
+        relays: [
+          { id: 'r1', name: 'Relé #1 — Fotoperíodo (Luz 16h)', desc: '05:00 às 21:00 automático', on: true, mode: 'auto', minPlan: 'essencial' },
+          { id: 'r2', name: 'Relé #2 — Ventilação Forçada', desc: 'Aciona se Temp > 28°C', on: false, mode: 'auto', minPlan: 'produtor' },
+          { id: 'r3', name: 'Relé #3 — Nebulização / Resfriamento', desc: 'Aciona se Temp > 30°C e Umid < 70%', on: false, mode: 'manual', minPlan: 'produtor' },
+          { id: 'r4', name: 'Relé #4 — Bomba Caixa d\'Água', desc: 'Aciona se Nível < 35%', on: false, mode: 'auto', minPlan: 'profissional' }
+        ],
+        limits: {
+          tempMax: 28.5,
+          tempMin: 20.0,
+          aguaMin: 30,
+          amoniaMax: 15,
+          luzInicio: '05:00',
+          luzFim: '21:00'
+        },
+
+        // Registro Diário Rápido
+        registroTab: 'manejo', // manejo | despesas | vendas
+        receiptPreview: null,
+        registros: [
+          { id: 1, tipo: 'manejo', data: '26/12/2026', titulo: 'Coleta diária — 76 ovos (74 bons, 2 quebrados)', detalhe: 'Ração: 11,2 kg • Mortalidade: 0', valor: null },
+          { id: 2, tipo: 'venda', data: '26/12/2026', titulo: 'Venda Feira Livre — 12 dúzias (Caipira)', detalhe: 'Cliente: Banca Dona Maria • Pago (Pix)', valor: 216.00 },
+          { id: 3, tipo: 'despesa', data: '25/12/2026', titulo: 'Ração Postura 17% PB (3 sacos 25kg)', detalhe: 'Categoria: Ração • Casa do Criador', valor: -225.00 },
+          { id: 4, tipo: 'manejo', data: '25/12/2026', titulo: 'Coleta diária — 75 ovos (75 bons)', detalhe: 'Ração: 11,0 kg • Mortalidade: 0', valor: null }
+        ],
+
+        // Lotes (Postura ~90 semanas e Corte ~42 dias)
+        lotes: [
+          { id: 'L-2026-01', nome: 'Lote 01 — Galpão Principal', perfil: 'poedeiras', linhagem: 'Embrapa 051', avesIniciais: 100, avesAtuais: 98, entrada: '2026-05-10', semanaAtual: 33, totalSemanas: 90, fase: 'Pico de Postura', taxaPostura: 76, pesoMedio: 1.95, status: 'ativo' },
+          { id: 'L-2026-02', nome: 'Lote 02 — Galpão Recria', perfil: 'poedeiras', linhagem: 'Isa Brown', avesIniciais: 100, avesAtuais: 99, entrada: '2026-10-01', semanaAtual: 12, totalSemanas: 90, fase: 'Recria', taxaPostura: 0, pesoMedio: 1.12, status: 'ativo' },
+          { id: 'L-2026-C1', nome: 'Lote Corte #04 — Galpão B', perfil: 'corte', linhagem: 'Cobb 500', avesIniciais: 100, avesAtuais: 97, entrada: '2026-11-22', diaAtual: 34, totalDias: 42, fase: 'Terminação', taxaPostura: 0, pesoMedio: 2.38, status: 'ativo' }
+        ],
+
+        // Comparador de Ração (/racao)
+        racao: {
+          precoComercial: 3.00,
+          subproduto: 'arroz',
+          inclusaoPct: 15
+        },
+
+        // Sanitário (/sanitario)
+        vacinas: [
+          { id: 'v1', fase: 'Semana 1', nome: 'Marek + Bouba Aviária (Incubatório)', data: '15/05/2026', done: true },
+          { id: 'v2', fase: 'Semana 4', nome: 'Newcastle + Bronquite Infecciosa (HB1)', data: '08/06/2026', done: true },
+          { id: 'v3', fase: 'Semana 12', nome: 'Vermifugação Preventiva + Reforço Coriza', data: '03/08/2026', done: true },
+          { id: 'v4', fase: 'Semana 34', nome: 'Reforço Newcastle (Água de Bebida)', data: '02/01/2027', done: false },
+          { id: 'v5', fase: 'Semana 48', nome: 'Vermifugação de Meio de Ciclo', data: '10/04/2027', done: false }
+        ],
+        vazioChecklist: [
+          { id: 'c1', label: 'Retirada total da cama antiga e encaminhamento para composteira', done: true },
+          { id: 'c2', label: 'Varrição seca de telas, vigas, ninhos e comedouros', done: true },
+          { id: 'c3', label: 'Lavagem sob pressão com detergente neutro', done: false },
+          { id: 'c4', label: 'Desinfecção com amônia quaternária / cal virgem nas paredes', done: false },
+          { id: 'c5', label: 'Descanso sanitário mínimo de 10 dias com galpão fechado', done: false }
+        ],
+
+        // Simulador "E se?" (/simulador)
+        sim: {
+          investimento: 400,
+          avesExtras: 50,
+          varRacaoPct: -5,
+          precoVendaDz: 18.00,
+          precoVendaKg: 11.50
+        },
+
+        // Alertas Log
+        alertLogs: [
+          { id: 1, hora: '14:20', nivel: 'info', msg: 'Relé #1 (Fotoperíodo 16h) mantido ligado dentro da janela 05h–21h.' },
+          { id: 2, hora: '12:05', nivel: 'aviso', msg: 'Temperatura externa atingiu 31.2°C — Diferencial interno mantido em -4.8°C.' },
+          { id: 3, hora: '08:15', nivel: 'sucesso', msg: 'Heartbeat ESP32-G01 confirmado (RSSI -58 dBm, Bateria 96%).' }
+        ],
+
+        // Pix Sandbox & Faturas (/planos)
+        pixModal: null, // { planKey, code, expiresAt, paid }
+        invoices: [
+          { id: 'FAT-2026-001', data: '26/12/2026', plano: 'Profissional (Beta Cobaia)', valor: 0.00, status: 'Aprovado (Pix Sandbox)' }
+        ],
+
+        // Configurações e Hardware (/config)
+        config: {
+          granjaNome: 'Sítio Boa Esperança',
+          cidade: 'São Luís - MA',
+          lat: -2.5307,
+          lon: -44.3068,
+          fuso: 'America/Fortaleza (BRT -3)',
+          whatsapp: '(98) 99123-4567',
+          telegramChatId: '@granja_esperanca_bot',
+          deviceId: 'ESP32-GM-01A',
+          deviceToken: 'gm_live_8f92c1e4a7b03d91',
+          intervaloSeg: 30,
+          notificarCalor: true,
+          notificarEnergia: true,
+          notificarAgua: true,
+          usuarios: [
+            { nome: 'Produtor Titular', email: 'produtor@granjamodular.com.br', papel: 'Administrador (Total)' },
+            { nome: 'Carlos (Manejo)', email: 'carlos.campo@sitio.com.br', papel: 'Operador (Registro + Alertas)' }
+          ]
+        }
+      };
+    }
+
+    const state = createInitialState();
+
+    function hasAccess(requiredPlan) {
+      return PLAN_LEVEL[state.plan] >= PLAN_LEVEL[requiredPlan];
+    }
+
+    // =========================================================================
+    // 3. CAMADA DE SERVIÇOS (PRONTOS PARA PLUGINS E APIS DE PRODUÇÃO)
+    // =========================================================================
+    const Services = {
+      // 3.1 Autenticação (Pronto para Supabase Auth)
+      AuthService: {
+        login(email, password) {
+          const user = {
+            name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+            email,
+            granja: state.config.granjaNome,
+            whatsapp: state.config.whatsapp
+          };
+          localStorage.setItem('gm_user', JSON.stringify(user));
+          state.user = user;
+          Services.SoundAlertService.play('sucesso');
+          Services.NotificationService.toast(`Bem-vindo(a), ${user.name}!`, 'success');
+          renderApp();
+        },
+        loginDemo() {
+          const user = {
+            name: 'Produtor Beta',
+            email: 'demo@granjamodular.com.br',
+            granja: 'Sítio Boa Esperança',
+            whatsapp: '(98) 99123-4567'
+          };
+          localStorage.setItem('gm_user', JSON.stringify(user));
+          state.user = user;
+          Services.SoundAlertService.play('sucesso');
+          Services.NotificationService.toast('Modo Demonstração Beta ativado (todos os planos R$ 0,00).', 'success');
+          renderApp();
+        },
+        register({ name, email, whatsapp, granja, cidade }) {
+          const user = { name, email, whatsapp, granja };
+          state.config.granjaNome = granja || state.config.granjaNome;
+          state.config.cidade = cidade || state.config.cidade;
+          state.config.whatsapp = whatsapp || state.config.whatsapp;
+          state.weather.city = state.config.cidade;
+          localStorage.setItem('gm_user', JSON.stringify(user));
+          state.user = user;
+          Services.SoundAlertService.play('sucesso');
+          Services.NotificationService.toast('Conta criada com sucesso! Plano Beta liberado.', 'success');
+          renderApp();
+        },
+        logout() {
+          stopEmergencySiren();
+          localStorage.removeItem('gm_user');
+          state.user = null;
+          state.authView = 'login';
+          renderApp();
+        }
+      },
+
+      // 3.2 Clima Externo (Open-Meteo API Real com fallback)
+      WeatherService: {
+        async fetchLive() {
+          try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.config.lat}&longitude=${state.config.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=auto`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            if (data && data.current) {
+              state.weather.temp = Number(data.current.temperature_2m.toFixed(1));
+              state.weather.umid = Math.round(data.current.relative_humidity_2m);
+              state.weather.vento = Math.round(data.current.wind_speed_10m);
+              state.weather.source = 'Open-Meteo (Ao Vivo)';
+              state.weather.loaded = true;
+              if (state.user && state.route === 'dashboard') renderApp();
+            }
+          } catch (_) {
+            state.weather.source = 'Open-Meteo (Cache Local)';
+            state.weather.loaded = true;
+          }
+        }
+      },
+
+      // 3.3 Ingestão IoT / ESP32 (Pronto para REST POST /api/device/telemetry + MQTT)
+      IoTService: {
+        renewToken() {
+          const chars = 'abcdef0123456789';
+          let token = 'gm_live_';
+          for (let i = 0; i < 16; i++) token += chars[Math.floor(Math.random() * chars.length)];
+          state.config.deviceToken = token;
+          Services.SoundAlertService.play('notificacao');
+          Services.NotificationService.toast('Novo X-Device-Token gerado para o ESP32!', 'success');
+          renderApp();
+        },
+        toggleEmergency() {
+          state.emergencyActive = !state.emergencyActive;
+          if (state.emergencyActive) {
+            state.telemetry.acOk = false;
+            state.telemetry.bateriaPct = 82;
+            state.telemetry.temp = 33.4;
+            state.telemetry.umid = 74;
+            state.telemetry.itu = 84.9;
+            state.telemetry.aguaPct = 22;
+            state.telemetry.amonia = 21.5;
+            state.alertLogs.unshift({
+              id: Date.now(),
+              hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+              nivel: 'critico',
+              msg: 'EMERGÊNCIA: Queda de Energia AC (na Bateria 82%) + Calor Crítico 33.4°C (ITU 84.9)!'
+            });
+            Services.NotificationService.toast('ALERTA CRÍTICO: Queda de energia + Calor extremo no galpão!', 'error');
+            startEmergencySiren();
+          } else {
+            state.telemetry.acOk = true;
+            state.telemetry.bateriaPct = 96;
+            state.telemetry.temp = 24.8;
+            state.telemetry.umid = 63;
+            state.telemetry.itu = 72.6;
+            state.telemetry.aguaPct = 86;
+            state.telemetry.amonia = 8.2;
+            stopEmergencySiren();
+            Services.SoundAlertService.play('sucesso');
+            Services.NotificationService.toast('Condições do galpão normalizadas. Energia AC restaurada.', 'success');
+          }
+          renderApp();
+        }
+      },
+
+      // 3.4 Notificações (Toast visual + gancho WhatsApp/Telegram)
+      NotificationService: {
+        toast(message, type = 'info') {
+          const container = document.getElementById('toast-container');
+          if (!container) return;
+          const styles = {
+            success: 'bg-emerald-600 text-white border-emerald-400/40',
+            error: 'bg-red-600 text-white border-red-400/40',
+            warning: 'bg-amber-500 text-slate-950 border-amber-300/60',
+            info: 'bg-slate-900 dark:bg-slate-800 text-white border-slate-700'
+          };
+          const el = document.createElement('div');
+          el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 animate-view ${styles[type] || styles.info}`;
+          el.innerHTML = `<span>${escapeHtml(message)}</span><button onclick="this.parentElement.remove()" class="opacity-75 hover:opacity-100 font-bold text-base leading-none cursor-pointer">&times;</button>`;
+          container.appendChild(el);
+          setTimeout(() => { if (el.parentElement) el.remove(); }, 4500);
+        }
+      },
+
+      // 3.5 Alertas Sonoros com Diferentes Tons e Tempos (Tone.js + Web Audio fallback)
+      SoundAlertService: {
+        _uiCtx: null,
+        _lastClickAt: 0,
+        playClick(isInteractive = true) {
+          if (!state.sound.enabled || !state.sound.clickSounds) return;
+          const nowMs = performance.now();
+          if (nowMs - this._lastClickAt < 35) return; // evita disparos duplicados
+          this._lastClickAt = nowMs;
+
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!this._uiCtx) this._uiCtx = new AudioCtx();
+            const ctx = this._uiCtx;
+            if (ctx.state === 'suspended') ctx.resume();
+
+            const t = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+
+            // Micro-toque suave e discreto (levemente mais nítido em botões/cards)
+            osc.type = 'sine';
+            const startFreq = isInteractive ? 640 : 460;
+            const endFreq = isInteractive ? 260 : 200;
+            const dur = isInteractive ? 0.032 : 0.022;
+            const peakGain = Math.max(0.004, state.sound.volume * (isInteractive ? 0.055 : 0.025));
+
+            osc.frequency.setValueAtTime(startFreq, t);
+            osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.linearRampToValueAtTime(peakGain, t + 0.004);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + dur + 0.005);
+          } catch (_) {}
+        },
+        patterns: {
+          emergencia_energia: {
+            id: 'emergencia_energia',
+            label: 'Emergência: Queda AC / Bateria',
+            badge: 'CRÍTICO',
+            severity: 'critico',
+            desc: 'Sirene dupla alternada rápida (A5 ↔ E5 • 0,18s) para ação imediata.'
+          },
+          emergencia_calor: {
+            id: 'emergencia_calor',
+            label: 'Emergência: Calor Crítico / ITU',
+            badge: 'CRÍTICO',
+            severity: 'critico',
+            desc: '3 pulsos agudos acelerados (C6 × 3 • 0,14s) para estresse térmico.'
+          },
+          aviso_agua: {
+            id: 'aviso_agua',
+            label: 'Aviso: Caixa d\'Água / Umidade',
+            badge: 'AVISO',
+            severity: 'aviso',
+            desc: '2 tons médios descendentes mais lentos (G4 → D4 • 0,28s).'
+          },
+          aviso_gases: {
+            id: 'aviso_gases',
+            label: 'Aviso: Amônia NH₃ / CO₂ Elevados',
+            badge: 'AVISO',
+            severity: 'aviso',
+            desc: '2 bipes firmes de alerta ambiental (F5 → F5 • 0,22s).'
+          },
+          sucesso: {
+            id: 'sucesso',
+            label: 'Confirmação / Registro Salvo',
+            badge: 'SUCESSO',
+            severity: 'sucesso',
+            desc: 'Arpejo harmônico ascendente suave (C5 → E5 → G5).'
+          },
+          notificacao: {
+            id: 'notificacao',
+            label: 'Notificação / Acionamento de Relé',
+            badge: 'INFO',
+            severity: 'info',
+            desc: 'Toque único curto e discreto (A4 • 0,08s).'
+          }
+        },
+        async play(patternId, force = false) {
+          if (!state.sound.enabled && !force) return;
+          const vol = Math.max(0.05, Math.min(1, state.sound.volume));
+          const db = Tone ? (20 * Math.log10(vol)) - 4 : -6;
+
+          try {
+            if (typeof Tone !== 'undefined') {
+              if (Tone.context.state !== 'running') await Tone.start();
+              const now = Tone.now();
+              const synth = new Tone.Synth({
+                oscillator: { type: patternId.startsWith('emergencia') ? 'sawtooth' : patternId.startsWith('aviso') ? 'triangle' : 'sine' },
+                envelope: { attack: 0.015, decay: 0.08, sustain: 0.35, release: 0.14 }
+              }).toDestination();
+              synth.volume.value = db;
+
+              if (patternId === 'emergencia_energia') {
+                synth.triggerAttackRelease('A5', 0.16, now);
+                synth.triggerAttackRelease('E5', 0.16, now + 0.19);
+                synth.triggerAttackRelease('A5', 0.16, now + 0.38);
+                synth.triggerAttackRelease('E5', 0.18, now + 0.57);
+              } else if (patternId === 'emergencia_calor') {
+                synth.triggerAttackRelease('C6', 0.12, now);
+                synth.triggerAttackRelease('C6', 0.12, now + 0.17);
+                synth.triggerAttackRelease('C6', 0.18, now + 0.34);
+              } else if (patternId === 'aviso_agua') {
+                synth.triggerAttackRelease('G4', 0.25, now);
+                synth.triggerAttackRelease('D4', 0.32, now + 0.30);
+              } else if (patternId === 'aviso_gases') {
+                synth.triggerAttackRelease('F5', 0.20, now);
+                synth.triggerAttackRelease('F5', 0.24, now + 0.27);
+              } else if (patternId === 'sucesso') {
+                synth.triggerAttackRelease('C5', 0.10, now);
+                synth.triggerAttackRelease('E5', 0.10, now + 0.11);
+                synth.triggerAttackRelease('G5', 0.20, now + 0.22);
+              } else {
+                synth.triggerAttackRelease('A4', 0.08, now);
+              }
+              setTimeout(() => { try { synth.dispose(); } catch (_) {} }, 1400);
+              return;
+            }
+          } catch (_) {
+            // Fallback nativo Web Audio API
+          }
+
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const beep = (freq, start, dur, type = 'sine') => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = type;
+              osc.frequency.value = freq;
+              gain.gain.value = vol * 0.25;
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(ctx.currentTime + start);
+              osc.stop(ctx.currentTime + start + dur);
+            };
+            if (patternId === 'emergencia_energia') {
+              beep(880, 0, 0.16, 'sawtooth'); beep(659, 0.19, 0.16, 'sawtooth');
+              beep(880, 0.38, 0.16, 'sawtooth'); beep(659, 0.57, 0.16, 'sawtooth');
+            } else if (patternId === 'emergencia_calor') {
+              beep(1046, 0, 0.12, 'square'); beep(1046, 0.17, 0.12, 'square'); beep(1046, 0.34, 0.16, 'square');
+            } else if (patternId === 'aviso_agua') {
+              beep(392, 0, 0.25, 'triangle'); beep(293, 0.30, 0.30, 'triangle');
+            } else if (patternId === 'aviso_gases') {
+              beep(698, 0, 0.20, 'triangle'); beep(698, 0.27, 0.22, 'triangle');
+            } else if (patternId === 'sucesso') {
+              beep(523, 0, 0.10); beep(659, 0.11, 0.10); beep(784, 0.20, 0.18);
+            } else {
+              beep(440, 0, 0.08);
+            }
+          } catch (_) {}
+        }
+      },
+
+      // 3.6 Pagamento Pix Sandbox (Pronto para Mercado Pago / Asaas)
+      PixPaymentService: {
+        startCheckout(planKey) {
+          const code = `00020126580014BR.GOV.BCB.PIX0136beta-cobaia-granja-modular-${planKey}52040000530398654040.005802BR5914GRANJA MODULAR6009SAO LUIS62070503***6304B1A9`;
+          state.pixModal = {
+            planKey,
+            code,
+            remainingSec: 15 * 60,
+            paid: false
+          };
+          renderModal();
+          setTimeout(() => {
+            const qrEl = document.getElementById('pix-qrcode-box');
+            if (qrEl && typeof QRCode !== 'undefined') {
+              qrEl.innerHTML = '';
+              new QRCode(qrEl, { text: code, width: 176, height: 176, colorDark: '#0f172a', colorLight: '#ffffff' });
+            }
+          }, 50);
+          clearInterval(pixTimerInterval);
+          pixTimerInterval = setInterval(() => {
+            if (!state.pixModal || state.pixModal.paid) {
+              clearInterval(pixTimerInterval);
+              return;
+            }
+            state.pixModal.remainingSec = Math.max(0, state.pixModal.remainingSec - 1);
+            const tEl = document.getElementById('pix-countdown');
+            if (tEl) {
+              const m = String(Math.floor(state.pixModal.remainingSec / 60)).padStart(2, '0');
+              const s = String(state.pixModal.remainingSec % 60).padStart(2, '0');
+              tEl.textContent = `${m}:${s}`;
+            }
+          }, 1000);
+        },
+        approveSandbox() {
+          if (!state.pixModal) return;
+          const pk = state.pixModal.planKey;
+          state.pixModal.paid = true;
+          clearInterval(pixTimerInterval);
+          state.plan = pk;
+          state.invoices.unshift({
+            id: `FAT-2026-${String(state.invoices.length + 1).padStart(3, '0')}`,
+            data: new Date().toLocaleDateString('pt-BR'),
+            plano: `${PLAN_LABEL[pk]} (Beta Cobaia)`,
+            valor: 0.00,
+            status: 'Aprovado (Pix Sandbox)'
+          });
+          Services.SoundAlertService.play('sucesso');
+          Services.NotificationService.toast(`Plano ${PLAN_LABEL[pk]} ativado por R$ 0,00 (Modo Beta)!`, 'success');
+          renderModal();
+          renderApp();
+        },
+        close() {
+          clearInterval(pixTimerInterval);
+          state.pixModal = null;
+          renderModal();
+        }
+      },
+
+      // 3.7 Relatórios e Exportação (jsPDF + CSV + JSON)
+      ReportService: {
+        downloadPDF(title, lines, filename) {
+          try {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.setFillColor(16, 185, 129);
+            doc.rect(0, 0, 210, 24, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(15);
+            doc.text('Granja Modular — Sistema para Pequenas Granjas', 14, 15);
+
+            doc.setTextColor(15, 23, 42);
+            doc.setFontSize(13);
+            doc.text(title, 14, 38);
+            doc.setFontSize(10);
+            doc.setTextColor(71, 85, 105);
+            let y = 48;
+            lines.forEach(line => {
+              doc.text(String(line), 14, y);
+              y += 8;
+            });
+            doc.save(filename || 'relatorio_granja_modular.pdf');
+            Services.SoundAlertService.play('sucesso');
+            Services.NotificationService.toast('Relatório PDF gerado e baixado!', 'success');
+          } catch (e) {
+            Services.NotificationService.toast('Erro ao gerar PDF. Tente novamente.', 'error');
+          }
+        },
+        downloadFile(content, filename, mime) {
+          const blob = new Blob([content], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          Services.SoundAlertService.play('sucesso');
+          Services.NotificationService.toast(`Arquivo ${filename} exportado com sucesso!`, 'success');
+        }
+      }
+    };
+
+    function startEmergencySiren() {
+      stopEmergencySiren();
+      Services.SoundAlertService.play('emergencia_energia');
+      setTimeout(() => {
+        if (state.emergencyActive) Services.SoundAlertService.play('emergencia_calor');
+      }, 950);
+
+      if (state.sound.repeatSec > 0) {
+        emergencySoundInterval = setInterval(() => {
+          if (!state.emergencyActive) { stopEmergencySiren(); return; }
+          Services.SoundAlertService.play('emergencia_energia');
+        }, state.sound.repeatSec * 1000);
+      }
+    }
+
+    function stopEmergencySiren() {
+      if (emergencySoundInterval) {
+        clearInterval(emergencySoundInterval);
+        emergencySoundInterval = null;
+      }
+    }
+
+    function testSoundAlert(patternId) {
+      state.sound.testingKey = patternId;
+      renderApp();
+      Services.SoundAlertService.play(patternId, true);
+      setTimeout(() => {
+        if (state.sound.testingKey === patternId) {
+          state.sound.testingKey = null;
+          renderApp();
+        }
+      }, 1100);
+    }
+
+    // =========================================================================
+    // 4. DADOS DE EVOLUÇÃO AO LONGO DO DIA (DRILL-DOWN DE TODAS AS 12 CAIXAS)
+    // =========================================================================
+    function getMetricDefinitions() {
+      const em = state.emergencyActive;
+      const t = state.telemetry;
+      const w = state.weather;
+      const hours24 = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
+      const hours6 = hours24.slice(-6);
+      const days7 = ['20/12', '21/12', '22/12', '23/12', '24/12', '25/12', 'Hoje'];
+
+      const baseTemp = [21.4,21.1,20.9,20.8,21.0,21.5,22.2,23.1,24.0,25.1,26.0,26.8,27.3,27.6,27.4,26.9,26.1,25.5,25.1,24.8,24.4,23.8,23.2, t.temp];
+      const baseTempEm = baseTemp.map((v, i) => i >= 20 ? Number((v + 6.5).toFixed(1)) : v);
+      const tempArr = em ? baseTempEm : baseTemp;
+
+      const extArr = [24.2,23.9,23.6,23.4,23.7,24.4,25.8,27.2,28.9,30.1,31.0,31.8,32.4,32.6,32.1,31.2,30.4,29.9,29.6,29.5,29.0,28.4,27.9, w.temp];
+      const umidArr = [72,73,74,74,73,71,69,66,64,61,59,58,57,56,58,60,61,62,63,64,65,66,65, t.umid];
+      const ituArr = tempArr.map((tv, i) => Number((0.8 * tv + (umidArr[i] / 100) * (tv - 14.4) + 46.4).toFixed(1)));
+      const aguaArr = [94,93,93,92,92,91,90,89,87,85,83,81,79,77,95,94,92,91,90,89,88,87,86, t.aguaPct];
+      const aguaEm = aguaArr.map((v, i) => i >= 21 ? Math.max(22, v - 55) : v);
+      const energiaArr = hours24.map((_, i) => (em && i >= 21) ? 0 : 1);
+      const fundoArr = tempArr.map(v => Number((v + 0.6).toFixed(1)));
+      const tempAguaArr = [20.2,20.0,19.9,19.8,20.0,20.3,20.8,21.2,21.8,22.3,22.9,23.4,23.6,23.5,23.1,22.8,22.4,22.1,21.9,21.8,21.6,21.4,21.2, t.tempAgua];
+      const amoniaArr = [6.2,6.4,6.5,6.6,6.8,7.1,7.5,8.0,8.4,8.8,9.1,9.4,9.2,8.9,8.7,8.5,8.4,8.3,8.2,8.1,8.0,8.2,8.1, t.amonia];
+      const co2Arr = [580,590,600,610,620,640,660,690,710,730,740,750,745,730,715,705,695,690,685,680,675,680,682, t.co2];
+      const camaArr = [23,23,23,24,24,24,24,24,23,23,23,22,22,22,23,23,24,24,24,24,24,24,24, t.umidCama];
+      const vazaoArr = [4.2,3.8,3.5,3.5,4.0,9.5,14.2,17.8,19.5,21.0,22.4,23.1,22.8,21.5,20.4,19.8,19.0,18.5,18.2,17.6,12.4,8.2,6.0, t.vazao];
+
+      return {
+        clima: {
+          id: 'clima', title: 'Clima Externo vs. Interno', short: 'Clima Externo', unit: '°C',
+          icon: 'cloud-sun', color: '#10b981', minIdeal: 18, maxIdeal: 30,
+          current: `${w.temp}°C`, sub: `Diferencial: ${(t.temp - w.temp).toFixed(1)}°C`,
+          series24: extArr, compare24: tempArr, compareLabel: 'Temp. Interna Galpão (°C)',
+          series7d: [30.1, 31.2, 29.8, 30.5, 31.6, 30.2, w.temp],
+          diag: `O isolamento térmico e o manejo de cortinas mantiveram o interior do galpão ${Math.abs(t.temp - w.temp).toFixed(1)}°C mais fresco que o ambiente externo (${w.city}).`
+        },
+        temp: {
+          id: 'temp', title: 'Temperatura Interna (Frente)', short: 'Temperatura', unit: '°C',
+          icon: 'thermometer', color: '#10b981', minIdeal: 20, maxIdeal: 28.5,
+          current: `${t.temp}°C`, sub: t.temp > 28.5 ? 'Calor Crítico!' : 'Faixa ideal OK',
+          series24: tempArr, series7d: [24.2, 24.9, 25.1, 24.6, 25.4, 24.7, t.temp],
+          diag: t.temp > 28.5
+            ? 'ALERTA: Temperatura acima do limite crítico (28.5°C). Risco de estresse térmico e queda imediata de postura/ganho de peso.'
+            : 'Curva térmica estável ao longo das últimas 24h, permanecendo dentro da zona de conforto (20°C a 28.5°C).'
+        },
+        umid: {
+          id: 'umid', title: 'Umidade Relativa do Ar', short: 'Umidade', unit: '%',
+          icon: 'droplets', color: '#0ea5e9', minIdeal: 55, maxIdeal: 70,
+          current: `${t.umid}%`, sub: 'Meta: 55% – 70%',
+          series24: umidArr, series7d: [64, 66, 62, 61, 65, 63, t.umid],
+          diag: 'Umidade relativa equilibrada. Evita excesso de poeira (abaixo de 50%) e previne proliferação de amônia na cama (acima de 75%).'
+        },
+        itu: {
+          id: 'itu', title: 'Índice de Conforto Térmico (ITU)', short: 'Conforto ITU', unit: '',
+          icon: 'gauge', color: '#f59e0b', minIdeal: 62, maxIdeal: 76,
+          current: `${t.itu}`, sub: t.itu > 78 ? 'Estresse Térmico' : 'Conforto',
+          series24: ituArr, series7d: [71.8, 72.5, 73.1, 72.0, 73.4, 72.3, t.itu],
+          diag: t.itu > 78
+            ? 'ITU em zona de alerta severo (> 78). Recomenda-se ventilação máxima e renovação da água dos bebedouros.'
+            : 'Índice de Temperatura e Umidade (ITU) dentro da faixa de conforto ideal (< 76), favorecendo conversão alimentar.'
+        },
+        agua: {
+          id: 'agua', title: 'Nível da Caixa d\'Água', short: 'Caixa d\'Água', unit: '%',
+          icon: 'waves', color: '#3b82f6', minIdeal: 35, maxIdeal: 100,
+          current: `${t.aguaPct}%`, sub: t.aguaPct < 35 ? 'Nível Crítico!' : 'Bebedouros OK',
+          series24: em ? aguaEm : aguaArr, series7d: [88, 84, 91, 86, 82, 89, t.aguaPct],
+          diag: t.aguaPct < 35
+            ? 'ALERTA: Caixa d\'água abaixo de 35%. Poedeiras sem água por poucas horas sofrem queda brusca na postura.'
+            : 'Abastecimento regular com reposição automática detectada às 14:00. Consumo consistente com o plantel.'
+        },
+        energia: {
+          id: 'energia', title: 'Rede Elétrica AC & Bateria Backup', short: 'Energia AC', unit: ' (1=AC / 0=Bat)',
+          icon: 'zap', color: '#10b981', minIdeal: 1, maxIdeal: 1,
+          current: t.acOk ? 'AC OK' : 'NA BATERIA', sub: `Backup: ${t.bateriaPct}%`,
+          series24: energiaArr, series7d: [1, 1, 1, 1, 1, 1, t.acOk ? 1 : 0],
+          diag: t.acOk
+            ? 'Rede elétrica da concessionária estável nas últimas 24h. Bateria de backup Li-Ion 18650 carregada (96%).'
+            : 'FALHA NA REDE AC! Módulo ESP32 operando na bateria de backup (autonomia estimada: 14h). Verifique disjuntor e ventilação.'
+        },
+        tempFundo: {
+          id: 'tempFundo', title: 'Temp. Fundo vs. Frente do Galpão', short: 'Temp. Fundo', unit: '°C',
+          icon: 'thermometer-sun', color: '#8b5cf6', minIdeal: 20, maxIdeal: 28.5,
+          current: `${t.tempFundo}°C`, sub: `Gradiente: +${(t.tempFundo - t.temp).toFixed(1)}°C`,
+          series24: fundoArr, compare24: tempArr, compareLabel: 'Temp. Frente (°C)',
+          series7d: [24.8, 25.4, 25.7, 25.2, 26.0, 25.3, t.tempFundo],
+          diag: 'Diferença térmica entre frente e fundo inferior a 1,0°C — excelente uniformidade de circulação de ar no galpão.'
+        },
+        tempAgua: {
+          id: 'tempAgua', title: 'Temperatura da Água (Bebedouros)', short: 'Temp. Água', unit: '°C',
+          icon: 'droplet', color: '#06b6d4', minIdeal: 16, maxIdeal: 24,
+          current: `${t.tempAgua}°C`, sub: 'Água fresca OK',
+          series24: tempAguaArr, series7d: [21.2, 21.6, 22.0, 21.5, 22.1, 21.7, t.tempAgua],
+          diag: 'Água mantida abaixo de 24°C. Águas acima de 26°C reduzem drasticamente a ingestão hídrica e de ração.'
+        },
+        amonia: {
+          id: 'amonia', title: 'Concentração de Amônia (NH₃)', short: 'Amônia NH₃', unit: ' ppm',
+          icon: 'wind', color: '#eab308', minIdeal: 0, maxIdeal: 15,
+          current: `${t.amonia} ppm`, sub: t.amonia > 15 ? 'Acima do limite!' : 'Qualidade do ar OK',
+          series24: amoniaArr, series7d: [7.5, 8.0, 8.2, 7.8, 8.6, 8.1, t.amonia],
+          diag: t.amonia > 15
+            ? 'Amônia acima de 15 ppm! Risco de irritação respiratória nas aves. Abrir cortinas e manejar a cama.'
+            : 'Nível seguro (< 15 ppm), indicando boa qualidade da cama e ventilação mínima adequada.'
+        },
+        co2: {
+          id: 'co2', title: 'Dióxido de Carbono (CO₂)', short: 'CO₂', unit: ' ppm',
+          icon: 'cloud', color: '#6366f1', minIdeal: 400, maxIdeal: 2000,
+          current: `${t.co2} ppm`, sub: 'Renovação OK',
+          series24: co2Arr, series7d: [650, 670, 690, 665, 700, 678, t.co2],
+          diag: 'Concentração muito abaixo do limite de 2.000 ppm, confirmando boa renovação de oxigênio.'
+        },
+        umidCama: {
+          id: 'umidCama', title: 'Umidade da Cama Aviária', short: 'Umid. Cama', unit: '%',
+          icon: 'layers', color: '#d97706', minIdeal: 20, maxIdeal: 30,
+          current: `${t.umidCama}%`, sub: 'Cama seca ideal',
+          series24: camaArr, series7d: [23, 24, 24, 23, 25, 24, t.umidCama],
+          diag: 'Cama solta e seca (faixa ótima 20%–30%), reduzindo incidência de pododermatite e liberação de amônia.'
+        },
+        vazao: {
+          id: 'vazao', title: 'Vazão na Linha de Bebedouros', short: 'Vazão Linha', unit: ' L/h',
+          icon: 'activity', color: '#14b8a6', minIdeal: 5, maxIdeal: 28,
+          current: `${t.vazao} L/h`, sub: 'Sem vazamentos',
+          series24: vazaoArr, series7d: [17.8, 18.2, 18.9, 18.1, 19.0, 18.5, t.vazao],
+          diag: 'Padrão normal de consumo diurno com queda esperada no período noturno — sem indícios de vazamento nos nipples.'
+        },
+        _labels: { '24h': hours24, '6h': hours6, '7d': days7 }
+      };
+    }
+
+    // =========================================================================
+    // 5. CONTROLADORES DE INTERAÇÃO GLOBAL
+    // =========================================================================
+    function toggleTheme() {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('gm_theme', state.theme);
+      applyTheme();
+      renderApp();
+    }
+
+    function applyTheme() {
+      if (state.theme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+    }
+
+    function setRoute(r) {
+      state.route = r;
+      state.selectedMetric = null;
+      state.mobileMenuOpen = false;
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function setPlan(p) {
+      state.plan = p;
+      Services.SoundAlertService.play('notificacao');
+      Services.NotificationService.toast(`Plano alterado para ${PLAN_LABEL[p]} (Teste Beta R$ 0,00).`, 'info');
+      renderApp();
+    }
+
+    function setProfile(pr) {
+      state.profile = pr;
+      Services.SoundAlertService.play('notificacao');
+      renderApp();
+    }
+
+    function toggleSoundMute() {
+      state.sound.enabled = !state.sound.enabled;
+      if (!state.sound.enabled) stopEmergencySiren();
+      Services.NotificationService.toast(state.sound.enabled ? 'Alertas sonoros ativados.' : 'Alertas sonoros silenciados.', 'info');
+      renderApp();
+    }
+
+    function toggleRelay(relayId, ev) {
+      if (ev) ev.stopPropagation();
+      const r = state.relays.find(x => x.id === relayId);
+      if (!r) return;
+      if (!hasAccess(r.minPlan)) {
+        Services.NotificationService.toast(`Relé disponível no plano ${PLAN_LABEL[r.minPlan]} (grátis no Beta!).`, 'warning');
+        return;
+      }
+      r.on = !r.on;
+      r.mode = 'manual';
+      Services.SoundAlertService.play('notificacao');
+      Services.NotificationService.toast(`${r.name}: ${r.on ? 'LIGADO' : 'DESLIGADO'}.`, 'success');
+      renderApp();
+    }
+
+    function openMetricDetail(metricId) {
+      state.selectedMetric = metricId;
+      state.metricWindow = '24h';
+      state.metricLogFilter = 'all';
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function closeMetricDetail() {
+      state.selectedMetric = null;
+      renderApp();
+    }
+
+    function exportMetricCSV(metricId) {
+      const defs = getMetricDefinitions();
+      const m = defs[metricId];
+      if (!m) return;
+      const labels = defs._labels[state.metricWindow];
+      const values = state.metricWindow === '6h' ? m.series24.slice(-6) : state.metricWindow === '7d' ? m.series7d : m.series24;
+      let csv = `Horario,Valor (${m.unit.trim() || 'unidade'}),Status\n`;
+      labels.forEach((lbl, idx) => {
+        const v = values[idx];
+        const ok = v >= m.minIdeal && v <= m.maxIdeal;
+        csv += `${lbl},${v},${ok ? 'Ideal' : 'Alerta'}\n`;
+      });
+      Services.ReportService.downloadFile(csv, `evolucao_${metricId}_${state.metricWindow}.csv`, 'text/csv;charset=utf-8;');
+    }
+
+    // =========================================================================
+    // 6. COMPONENTES REUTILIZÁVEIS (BETA LOCK & TELAS DE AUTH)
+    // =========================================================================
+    function renderBetaLock(title, description, requiredPlan) {
+      const planName = PLAN_LABEL[requiredPlan] || 'Produtor';
+      return `
+        <div class="animate-view max-w-2xl mx-auto my-6 bg-white dark:bg-night-800 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 text-center shadow-sm">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-agro-500/15 text-agro-600 dark:text-agro-400 flex items-center justify-center mb-4">
+            <i data-lucide="lock" class="w-7 h-7"></i>
+          </div>
+          <span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 mb-3">
+            Recurso do Plano ${planName} • Grátis na Fase Beta (R$ 0,00)
+          </span>
+          <h2 class="text-xl sm:text-2xl font-extrabold">${escapeHtml(title)}</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-lg mx-auto">${escapeHtml(description)}</p>
+          <div class="flex flex-wrap items-center justify-center gap-3 mt-6">
+            <button onclick="setPlan('${requiredPlan}')" class="px-5 py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm shadow-lg shadow-agro-600/25 cursor-pointer transition-all">
+              Liberar Plano ${planName} Agora (R$ 0,00 Beta)
+            </button>
+            <button onclick="setRoute('planos')" class="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold text-sm cursor-pointer transition-all">
+              Ver Planos &amp; Pix Teste
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAuth() {
+      const isDark = state.theme === 'dark';
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-emerald-50/40 to-slate-100 dark:from-night-950 dark:via-night-900 dark:to-emerald-950/30 relative">
+          <button onclick="toggleTheme()" title="Alternar Modo Dark/Light" class="fixed top-4 right-4 p-2.5 rounded-xl bg-white/90 dark:bg-night-800 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer">
+            <i data-lucide="${isDark ? 'sun' : 'moon'}" class="w-5 h-5 text-amber-500"></i>
+          </button>
+
+          <div class="w-full max-w-md bg-white dark:bg-night-800 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-2xl animate-view">
+            <div class="flex items-center gap-3 mb-6">
+              <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center shadow-lg shadow-agro-600/30">
+                <i data-lucide="sprout" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <h1 class="text-xl font-extrabold tracking-tight">Granja Modular</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Agricultura Familiar • Corte &amp; Postura</p>
+              </div>
+              <span class="ml-auto px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-agro-500/15 text-agro-600 dark:text-agro-400">BETA R$ 0</span>
+            </div>
+
+            ${state.authView === 'login' ? `
+              <form onsubmit="event.preventDefault(); Services.AuthService.login(document.getElementById('login-email').value, document.getElementById('login-pass').value)" class="space-y-4">
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">E-mail</label>
+                  <input id="login-email" type="email" required value="produtor@granjamodular.com.br" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500" />
+                </div>
+                <div>
+                  <div class="flex items-center justify-between mb-1.5">
+                    <label class="text-xs font-bold">Senha</label>
+                    <button type="button" onclick="state.authView='recuperar'; renderApp()" class="text-xs text-agro-600 dark:text-agro-400 font-semibold hover:underline cursor-pointer">Esqueci a senha</button>
+                  </div>
+                  <input id="login-pass" type="password" required value="123456" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500" />
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm shadow-lg shadow-agro-600/25 transition-all cursor-pointer">
+                  Entrar no Painel
+                </button>
+              </form>
+
+              <div class="my-4 flex items-center gap-3 text-[11px] text-slate-400">
+                <div class="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
+                <span>ou acesso rápido</span>
+                <div class="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
+              </div>
+
+              <div class="space-y-2.5">
+                <button onclick="Services.AuthService.loginDemo()" class="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-bold text-xs sm:text-sm cursor-pointer transition-all">
+                  ⚡ Entrar direto (Modo Demonstração Beta)
+                </button>
+                <button onclick="Services.AuthService.login('google.produtor@gmail.com', 'oauth')" class="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all">
+                  <i data-lucide="chrome" class="w-4 h-4"></i> Continuar com Google (Simulado)
+                </button>
+              </div>
+
+              <p class="text-center text-xs text-slate-500 dark:text-slate-400 mt-5">
+                Novo por aqui? <button onclick="state.authView='cadastro'; renderApp()" class="text-agro-600 dark:text-agro-400 font-bold hover:underline cursor-pointer">Criar conta grátis</button>
+              </p>
+            ` : state.authView === 'cadastro' ? `
+              <form onsubmit="event.preventDefault(); Services.AuthService.register({ name: document.getElementById('reg-name').value, email: document.getElementById('reg-email').value, whatsapp: document.getElementById('reg-whats').value, granja: document.getElementById('reg-granja').value, cidade: document.getElementById('reg-cidade').value })" class="space-y-3">
+                <h2 class="font-bold text-base">Cadastrar Propriedade</h2>
+                <input id="reg-name" required placeholder="Seu nome completo" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-email" type="email" required placeholder="Seu melhor e-mail" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-whats" required placeholder="WhatsApp para alertas (ex: 98 99123-4567)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-granja" required placeholder="Nome do Sítio / Granja" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-cidade" required value="São Luís - MA" placeholder="Cidade - UF" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Finalizar Cadastro Beta (R$ 0,00)</button>
+                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline cursor-pointer">Voltar ao Login</button>
+              </form>
+            ` : `
+              <form onsubmit="event.preventDefault(); Services.NotificationService.toast('Link de recuperação enviado para seu e-mail!', 'success'); state.authView='login'; renderApp()" class="space-y-4">
+                <h2 class="font-bold text-base">Recuperar Senha</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Informe o e-mail cadastrado para receber o link de redefinição.</p>
+                <input type="email" required placeholder="seu@email.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Enviar Link</button>
+                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline cursor-pointer">Voltar ao Login</button>
+              </form>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. ROTA 1: DASHBOARD (/dashboard) + DRILL-DOWN 24H DE TODAS AS CAIXAS
+    // =========================================================================
+    function renderDashboard() {
+      if (state.selectedMetric) return renderMetricDetail(state.selectedMetric);
+
+      const t = state.telemetry;
+      const w = state.weather;
+      const r1 = state.relays[0];
+      const diffExt = (t.temp - w.temp).toFixed(1);
+      const isPoedeiras = state.profile === 'poedeiras';
+      const showAdvanced = hasAccess('produtor');
+
+      return `
+        <div class="space-y-5 animate-view">
+          <!-- Banner Clima Externo (Open-Meteo ao vivo — Clicável para Evolução 24h) -->
+          <div onclick="openMetricDetail('clima')" class="sensor-card cursor-pointer rounded-2xl p-4 sm:px-5 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-[#0a2d24] dark:to-[#082221] border border-emerald-200 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3.5">
+              <div class="w-11 h-11 rounded-xl bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <i data-lucide="cloud-sun" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <p class="text-[11px] font-bold tracking-wider uppercase text-emerald-700 dark:text-emerald-400">
+                  CLIMA EXTERNO • ${escapeHtml(w.city.toUpperCase())} (${escapeHtml(w.source.toUpperCase())})
+                </p>
+                <p class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+                  Externa: ${w.temp}°C • Umidade ${w.umid}% • Vento ${w.vento} km/h
+                </p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 self-start sm:self-center">
+              <span class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/80 dark:bg-night-900/70 border border-emerald-200 dark:border-emerald-700/60 text-slate-700 dark:text-slate-200">
+                Diferencial Interno vs Externo: <span class="${Number(diffExt) <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}">${diffExt}°C</span>
+              </span>
+              <span class="hidden md:inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                Ver 24h <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+              </span>
+            </div>
+          </div>
+
+          <!-- 6 Cards Principais (Estilo Deep Dark + Clicáveis) -->
+          <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            <!-- 1. Temperatura -->
+            <div onclick="openMetricDetail('temp')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border ${t.temp > 28.5 ? 'border-red-500/70 ring-1 ring-red-500/30' : 'border-slate-200 dark:border-slate-800 hover:border-emerald-500/60'} flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Temperatura</span>
+                <i data-lucide="thermometer" class="w-4 h-4 ${t.temp > 28.5 ? 'text-red-500' : 'text-emerald-500'}"></i>
+              </div>
+              <div class="my-2">
+                <p class="text-2xl sm:text-3xl font-extrabold tracking-tight ${t.temp > 28.5 ? 'text-red-500' : ''}">${t.temp}°C</p>
+              </div>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="${t.temp > 28.5 ? 'text-red-500 font-bold' : 'text-slate-500 dark:text-slate-400'}">${t.temp > 28.5 ? 'Calor Crítico!' : 'Faixa ideal OK'}</span>
+                <span class="text-emerald-500 font-bold">24h ↗</span>
+              </div>
+            </div>
+
+            <!-- 2. Umidade -->
+            <div onclick="openMetricDetail('umid')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800 hover:border-sky-500/60 flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Umidade</span>
+                <i data-lucide="droplets" class="w-4 h-4 text-sky-400"></i>
+              </div>
+              <div class="my-2">
+                <p class="text-2xl sm:text-3xl font-extrabold tracking-tight">${t.umid}%</p>
+              </div>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="text-slate-500 dark:text-slate-400">Meta: 55% – 70%</span>
+                <span class="text-sky-400 font-bold">24h ↗</span>
+              </div>
+            </div>
+
+            <!-- 3. Conforto ITU -->
+            <div onclick="openMetricDetail('itu')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border ${t.itu > 78 ? 'border-red-500/70' : 'border-slate-200 dark:border-slate-800 hover:border-amber-500/60'} flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Conforto (ITU)</span>
+                <i data-lucide="gauge" class="w-4 h-4 text-amber-400"></i>
+              </div>
+              <div class="my-2">
+                <p class="text-2xl sm:text-3xl font-extrabold tracking-tight">${t.itu}</p>
+              </div>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="px-2 py-0.5 rounded-md font-bold ${t.itu > 78 ? 'bg-red-500/15 text-red-500' : 'bg-emerald-500/15 text-emerald-500'}">${t.itu > 78 ? 'Estresse' : 'Conforto'}</span>
+                <span class="text-amber-400 font-bold">24h ↗</span>
+              </div>
+            </div>
+
+            <!-- 4. Caixa d'Água -->
+            <div onclick="openMetricDetail('agua')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border ${t.aguaPct < 35 ? 'border-red-500/70' : 'border-slate-200 dark:border-slate-800 hover:border-blue-500/60'} flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Caixa d'Água</span>
+                <i data-lucide="waves" class="w-4 h-4 text-blue-400"></i>
+              </div>
+              <div class="my-2">
+                <p class="text-2xl sm:text-3xl font-extrabold tracking-tight ${t.aguaPct < 35 ? 'text-red-500' : 'text-emerald-500 dark:text-emerald-400'}">${t.aguaPct}%</p>
+              </div>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="${t.aguaPct < 35 ? 'text-red-500 font-bold' : 'text-slate-500 dark:text-slate-400'}">${t.aguaPct < 35 ? 'Nível Baixo!' : 'Bebedouros OK'}</span>
+                <span class="text-blue-400 font-bold">24h ↗</span>
+              </div>
+            </div>
+
+            <!-- 5. Energia AC -->
+            <div onclick="openMetricDetail('energia')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border ${!t.acOk ? 'border-red-500/70 ring-1 ring-red-500/30' : 'border-slate-200 dark:border-slate-800 hover:border-emerald-500/60'} flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Energia AC</span>
+                <i data-lucide="zap" class="w-4 h-4 ${t.acOk ? 'text-emerald-400' : 'text-red-500'}"></i>
+              </div>
+              <div class="my-2">
+                <p class="text-xl sm:text-2xl font-extrabold tracking-tight ${t.acOk ? '' : 'text-red-500'}">${t.acOk ? 'AC OK' : 'BATERIA'}</p>
+              </div>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="text-slate-500 dark:text-slate-400">Backup: ${t.bateriaPct}%</span>
+                <span class="text-emerald-400 font-bold">24h ↗</span>
+              </div>
+            </div>
+
+            <!-- 6. Relé #1 -->
+            <div onclick="setRoute('alertas')" class="sensor-card cursor-pointer rounded-2xl p-4 bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800 hover:border-amber-500/60 flex flex-col justify-between min-h-[138px]">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Relé #1</span>
+                <i data-lucide="power" class="w-4 h-4 text-amber-400"></i>
+              </div>
+              <button onclick="toggleRelay('r1', event)" class="w-full py-2 my-1 rounded-xl font-extrabold text-xs tracking-wide transition-all cursor-pointer ${r1.on ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-md shadow-emerald-500/25' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}">
+                ${r1.on ? 'LIGADO' : 'DESLIGADO'}
+              </button>
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="text-slate-500 dark:text-slate-400">${isPoedeiras ? 'Fotoperíodo 16h' : 'Ventilação Auto'}</span>
+                <span class="text-amber-400 font-bold">Config ↗</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sensores Avançados (6 Caixas Extras — Produtor/Profissional) -->
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+              <div>
+                <h3 class="text-sm font-bold flex items-center gap-2">
+                  <i data-lucide="cpu" class="w-4 h-4 text-agro-500"></i>
+                  Sensores Avançados do Galpão (Clique para ver evolução 24h)
+                </h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">2º ponto térmico, qualidade da água, gases e linha de bebedouros</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${showAdvanced ? 'bg-agro-500/15 text-agro-600 dark:text-agro-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}">
+                ${showAdvanced ? 'Ativo no Plano ' + PLAN_LABEL[state.plan] : 'Plano Produtor+ (Beta R$ 0)'}
+              </span>
+            </div>
+
+            ${showAdvanced ? `
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                ${[
+                  { id: 'tempFundo', label: 'Temp. Fundo', val: `${t.tempFundo}°C`, sub: `Δ +${(t.tempFundo - t.temp).toFixed(1)}°C`, color: 'text-violet-400', icon: 'thermometer-sun' },
+                  { id: 'tempAgua', label: 'Temp. Água', val: `${t.tempAgua}°C`, sub: 'Ideal < 24°C', color: 'text-cyan-400', icon: 'droplet' },
+                  { id: 'amonia', label: 'Amônia NH₃', val: `${t.amonia} ppm`, sub: t.amonia > 15 ? 'Alto!' : 'Seguro < 15', color: t.amonia > 15 ? 'text-red-500' : 'text-amber-400', icon: 'wind' },
+                  { id: 'co2', label: 'CO₂ Interno', val: `${t.co2} ppm`, sub: 'Meta < 2000', color: 'text-indigo-400', icon: 'cloud' },
+                  { id: 'umidCama', label: 'Umid. Cama', val: `${t.umidCama}%`, sub: 'Meta 20–30%', color: 'text-orange-400', icon: 'layers' },
+                  { id: 'vazao', label: 'Vazão Linha', val: `${t.vazao} L/h`, sub: 'Sem fuga', color: 'text-teal-400', icon: 'activity' }
+                ].map(s => `
+                  <div onclick="openMetricDetail('${s.id}')" class="sensor-card cursor-pointer p-3 rounded-xl bg-slate-50 dark:bg-night-900/80 border border-slate-200 dark:border-slate-800 hover:border-agro-500/60">
+                    <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span class="font-semibold truncate">${s.label}</span>
+                      <i data-lucide="${s.icon}" class="w-3.5 h-3.5 ${s.color}"></i>
+                    </div>
+                    <p class="text-lg font-extrabold mt-1.5">${s.val}</p>
+                    <div class="flex items-center justify-between text-[10px] mt-1">
+                      <span class="text-slate-500 dark:text-slate-400">${s.sub}</span>
+                      <span class="${s.color} font-bold">24h ↗</span>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="p-4 rounded-xl bg-slate-50 dark:bg-night-900/60 border border-dashed border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <p class="text-xs text-slate-500 dark:text-slate-400">Desbloqueie 2º ponto térmico, gases (NH₃/CO₂), temperatura da água e vazão gratuitamente no modo Beta.</p>
+                <button onclick="setPlan('profissional')" class="px-4 py-2 rounded-xl bg-agro-600 text-white text-xs font-bold shrink-0 cursor-pointer">Liberar Profissional (R$ 0)</button>
+              </div>
+            `}
+          </div>
+
+          <!-- Gráfico Histórico Geral + Resumo Rápido do Dia -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="lg:col-span-2 bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 class="font-bold text-sm">Curva Térmica &amp; Umidade do Galpão</h3>
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">Linhas tracejadas indicam limites de segurança (${state.limits.tempMin}°C a ${state.limits.tempMax}°C)</p>
+                </div>
+                <div class="inline-flex bg-slate-100 dark:bg-night-900 p-1 rounded-xl text-[11px] font-bold">
+                  ${['24h', '7d', '30d'].map(win => `
+                    <button onclick="state.dashWindow='${win}'; renderApp()" class="px-2.5 py-1 rounded-lg cursor-pointer ${state.dashWindow === win ? 'bg-agro-600 text-white' : 'text-slate-500 dark:text-slate-400'}">${win.toUpperCase()}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="h-64">
+                <canvas id="chart-dash-main"></canvas>
+              </div>
+            </div>
+
+            <!-- Resumo do Dia -->
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-4">
+              <div>
+                <h3 class="font-bold text-sm mb-3">Resumo Rápido do Dia</h3>
+                <div class="space-y-2.5">
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 flex items-center justify-between">
+                    <span class="text-xs text-slate-500 dark:text-slate-400">Lote Ativo</span>
+                    <span class="text-xs font-extrabold">${isPoedeiras ? 'Lote 01 (Sem. 33 / 90)' : 'Corte #04 (Dia 34 / 42)'}</span>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 flex items-center justify-between">
+                    <span class="text-xs text-slate-500 dark:text-slate-400">${isPoedeiras ? 'Ovos Hoje' : 'Peso Médio'}</span>
+                    <span class="text-xs font-extrabold text-agro-600 dark:text-agro-400">${isPoedeiras ? '76 ovos (77,5% postura)' : '2,38 kg/ave (Meta OK)'}</span>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 flex items-center justify-between">
+                    <span class="text-xs text-slate-500 dark:text-slate-400">Mortalidade Hoje</span>
+                    <span class="text-xs font-extrabold">0 aves (Acum.: 2%)</span>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900">
+                    <p class="text-[10px] font-bold uppercase text-slate-400 mb-1">Último Evento IoT</p>
+                    <p class="text-xs font-medium">${escapeHtml(state.alertLogs[0]?.msg || 'Sistema operando normalmente.')}</p>
+                  </div>
+                </div>
+              </div>
+              <button onclick="setRoute('registro')" class="w-full py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all">
+                <i data-lucide="clipboard-plus" class="w-4 h-4"></i> Fazer Apontamento Diário (&lt; 60s)
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMetricDetail(metricId) {
+      const defs = getMetricDefinitions();
+      const m = defs[metricId];
+      if (!m) { state.selectedMetric = null; return renderDashboard(); }
+
+      const allKeys = ['clima', 'temp', 'umid', 'itu', 'agua', 'energia', 'tempFundo', 'tempAgua', 'amonia', 'co2', 'umidCama', 'vazao'];
+      const labels = defs._labels[state.metricWindow];
+      const series = state.metricWindow === '6h' ? m.series24.slice(-6) : state.metricWindow === '7d' ? m.series7d : m.series24;
+
+      let minVal = series[0], maxVal = series[0], minIdx = 0, maxIdx = 0, sum = 0, okCount = 0;
+      series.forEach((v, i) => {
+        if (v < minVal) { minVal = v; minIdx = i; }
+        if (v > maxVal) { maxVal = v; maxIdx = i; }
+        sum += v;
+        if (v >= m.minIdeal && v <= m.maxIdeal) okCount++;
+      });
+      const avg = (sum / series.length).toFixed(1);
+      const pctOk = Math.round((okCount / series.length) * 100);
+
+      const rows = labels.map((lbl, i) => {
+        const val = series[i];
+        const ok = val >= m.minIdeal && val <= m.maxIdeal;
+        return { lbl, val, ok };
+      }).reverse();
+
+      const filteredRows = state.metricLogFilter === 'alerts' ? rows.filter(r => !r.ok) : rows;
+
+      return `
+        <div class="space-y-5 animate-view">
+          <!-- Cabeçalho & Breadcrumb -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <button onclick="closeMetricDetail()" class="p-2.5 rounded-xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800 hover:border-agro-500 cursor-pointer">
+                <i data-lucide="arrow-left" class="w-4 h-4"></i>
+              </button>
+              <div>
+                <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Dashboard / Evolução Detalhada</p>
+                <h2 class="text-lg sm:text-2xl font-extrabold flex items-center gap-2">
+                  <i data-lucide="${m.icon}" class="w-5 h-5" style="color:${m.color}"></i>
+                  ${escapeHtml(m.title)}
+                </h2>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="inline-flex bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800 p-1 rounded-xl text-xs font-bold">
+                ${[
+                  { k: '24h', t: 'Hoje (24h)' },
+                  { k: '6h', t: 'Últimas 6h' },
+                  { k: '7d', t: '7 Dias' }
+                ].map(w => `
+                  <button onclick="state.metricWindow='${w.k}'; renderApp()" class="px-3 py-1.5 rounded-lg cursor-pointer ${state.metricWindow === w.k ? 'bg-agro-600 text-white' : 'text-slate-500 dark:text-slate-400'}">${w.t}</button>
+                `).join('')}
+              </div>
+              <button onclick="exportMetricCSV('${m.id}')" class="px-3.5 py-2 rounded-xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800 hover:border-agro-500 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i> CSV
+              </button>
+            </div>
+          </div>
+
+          <!-- Quick-Switcher horizontal entre todas as 12 áreas -->
+          <div class="flex items-center gap-2 overflow-x-auto pb-1">
+            ${allKeys.map(k => {
+              const item = defs[k];
+              const active = k === metricId;
+              return `
+                <button onclick="openMetricDetail('${k}')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all cursor-pointer ${active ? 'bg-agro-600 text-white border-agro-600 shadow-sm' : 'bg-white dark:bg-night-800 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-agro-500/60'}">
+                  ${escapeHtml(item.short)}
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- 4 KPIs do Período -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Mínima</p>
+              <p class="text-2xl font-extrabold mt-1">${minVal}${m.unit}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Registrada em ${labels[minIdx]}</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Média do Período</p>
+              <p class="text-2xl font-extrabold mt-1" style="color:${m.color}">${avg}${m.unit}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Leitura atual: ${m.current}</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Máxima</p>
+              <p class="text-2xl font-extrabold mt-1">${maxVal}${m.unit}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Pico em ${labels[maxIdx]}</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Tempo na Faixa Ideal</p>
+              <p class="text-2xl font-extrabold mt-1 ${pctOk >= 85 ? 'text-emerald-500' : 'text-amber-500'}">${pctOk}%</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Meta: ${m.minIdeal} a ${m.maxIdeal}${m.unit}</p>
+            </div>
+          </div>
+
+          <!-- Gráfico Interativo de Evolução -->
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <h3 class="font-bold text-sm mb-3">Curva de Evolução — ${escapeHtml(m.title)}</h3>
+            <div class="h-72">
+              <canvas id="chart-metric-detail"></canvas>
+            </div>
+          </div>
+
+          <!-- Diagnóstico Automático + Timeline Hora a Hora -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h3 class="font-bold text-sm flex items-center gap-2">
+                <i data-lucide="sparkles" class="w-4 h-4 text-agro-500"></i> Diagnóstico Automático
+              </h3>
+              <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">${escapeHtml(m.diag)}</p>
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 text-xs space-y-1">
+                <p class="font-bold">Faixa configurada:</p>
+                <p class="text-slate-500 dark:text-slate-400">Mínimo: <strong>${m.minIdeal}${m.unit}</strong> • Máximo: <strong>${m.maxIdeal}${m.unit}</strong></p>
+              </div>
+            </div>
+
+            <div class="lg:col-span-2 bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <h3 class="font-bold text-sm">Histórico de Leituras</h3>
+                <div class="inline-flex bg-slate-100 dark:bg-night-900 p-1 rounded-xl text-[11px] font-bold">
+                  <button onclick="state.metricLogFilter='all'; renderApp()" class="px-2.5 py-1 rounded-lg cursor-pointer ${state.metricLogFilter==='all' ? 'bg-agro-600 text-white' : 'text-slate-500'}">Todos (${rows.length})</button>
+                  <button onclick="state.metricLogFilter='alerts'; renderApp()" class="px-2.5 py-1 rounded-lg cursor-pointer ${state.metricLogFilter==='alerts' ? 'bg-red-500 text-white' : 'text-slate-500'}">Apenas Alertas (${rows.filter(r => !r.ok).length})</button>
+                </div>
+              </div>
+              <div class="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                ${filteredRows.length === 0 ? `
+                  <p class="py-6 text-center text-xs text-slate-500 dark:text-slate-400">Nenhuma leitura fora da faixa ideal neste período. Tudo sob controle!</p>
+                ` : filteredRows.map(r => `
+                  <div class="py-2.5 flex items-center justify-between text-xs">
+                    <span class="font-mono font-bold text-slate-500 dark:text-slate-400">${r.lbl}</span>
+                    <span class="font-extrabold">${r.val}${m.unit}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.ok ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-red-500/15 text-red-500'}">
+                      ${r.ok ? 'Faixa Ideal' : 'Fora do Limite'}
+                    </span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initDashboardCharts() {
+      const c = getChartColors();
+      if (state.selectedMetric) {
+        const ctx = document.getElementById('chart-metric-detail');
+        if (!ctx) return;
+        const defs = getMetricDefinitions();
+        const m = defs[state.selectedMetric];
+        const labels = defs._labels[state.metricWindow];
+        const series = state.metricWindow === '6h' ? m.series24.slice(-6) : state.metricWindow === '7d' ? m.series7d : m.series24;
+
+        const datasets = [{
+          label: m.title,
+          data: series,
+          borderColor: m.color,
+          backgroundColor: m.color + '22',
+          fill: true,
+          tension: 0.35,
+          borderWidth: 2.5,
+          pointRadius: 3
+        }];
+
+        if (m.compare24 && state.metricWindow !== '7d') {
+          const comp = state.metricWindow === '6h' ? m.compare24.slice(-6) : m.compare24;
+          datasets.push({
+            label: m.compareLabel || 'Comparativo',
+            data: comp,
+            borderColor: '#f59e0b',
+            borderDash: [5, 5],
+            fill: false,
+            tension: 0.35,
+            borderWidth: 2,
+            pointRadius: 2
+          });
+        }
+
+        datasets.push({
+          label: `Limite Máximo (${m.maxIdeal}${m.unit})`,
+          data: labels.map(() => m.maxIdeal),
+          borderColor: 'rgba(239, 68, 68, 0.55)',
+          borderDash: [4, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false
+        });
+
+        activeCharts.push(new Chart(ctx, {
+          type: 'line',
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { labels: { color: c.text, font: { size: 11 } } },
+              tooltip: { backgroundColor: c.tooltipBg, titleColor: c.tooltipText, bodyColor: c.tooltipText, borderColor: c.tooltipBorder, borderWidth: 1 }
+            },
+            scales: {
+              x: { ticks: { color: c.text, maxTicksLimit: 12 }, grid: { display: false } },
+              y: { ticks: { color: c.text }, grid: { color: c.grid } }
+            }
+          }
+        }));
+        return;
+      }
+
+      const ctx = document.getElementById('chart-dash-main');
+      if (!ctx) return;
+      const defs = getMetricDefinitions();
+      const labels = state.dashWindow === '24h'
+        ? defs._labels['24h']
+        : state.dashWindow === '7d'
+          ? defs._labels['7d']
+          : ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4'];
+      const tempData = state.dashWindow === '24h'
+        ? defs.temp.series24
+        : state.dashWindow === '7d'
+          ? defs.temp.series7d
+          : [24.6, 25.1, 24.9, state.telemetry.temp];
+      const umidData = state.dashWindow === '24h'
+        ? defs.umid.series24
+        : state.dashWindow === '7d'
+          ? defs.umid.series7d
+          : [64, 62, 65, state.telemetry.umid];
+
+      activeCharts.push(new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Temperatura (°C)',
+              data: tempData,
+              borderColor: '#10b981',
+              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+              fill: true,
+              tension: 0.35,
+              borderWidth: 2.5,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Limite Crítico (°C)',
+              data: labels.map(() => state.limits.tempMax),
+              borderColor: 'rgba(239, 68, 68, 0.6)',
+              borderDash: [5, 5],
+              borderWidth: 1.5,
+              pointRadius: 0,
+              fill: false,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Umidade (%)',
+              data: umidData,
+              borderColor: '#38bdf8',
+              tension: 0.35,
+              borderWidth: 2,
+              pointRadius: 2,
+              fill: false,
+              yAxisID: 'y1'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { labels: { color: c.text, font: { size: 11 } } } },
+          scales: {
+            x: { ticks: { color: c.text, maxTicksLimit: 10 }, grid: { display: false } },
+            y: { position: 'left', ticks: { color: c.text }, grid: { color: c.grid }, min: 15, max: 38 },
+            y1: { position: 'right', ticks: { color: '#38bdf8' }, grid: { display: false }, min: 30, max: 100 }
+          }
+        }
+      }));
+    }
+
+    // =========================================================================
+    // 8. ROTA 2: APONTAMENTO DIÁRIO RÁPIDO (/registro — Mobile-First < 60s)
+    // =========================================================================
+    function handleReceiptUpload(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        state.receiptPreview = { name: file.name, dataUrl: e.target.result };
+        renderApp();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function submitRegistro(tipo) {
+      const hoje = new Date().toLocaleDateString('pt-BR');
+      if (tipo === 'manejo') {
+        const qtd = document.getElementById('reg-qtd')?.value || 0;
+        const racao = document.getElementById('reg-racao')?.value || 0;
+        const mort = document.getElementById('reg-mort')?.value || 0;
+        const obs = document.getElementById('reg-obs')?.value || '';
+        const isPoedeiras = state.profile === 'poedeiras';
+        state.registros.unshift({
+          id: Date.now(),
+          tipo: 'manejo',
+          data: hoje,
+          titulo: isPoedeiras ? `Coleta diária — ${qtd} ovos coletados` : `Pesagem amostral — ${qtd} kg médio`,
+          detalhe: `Ração: ${racao} kg • Mortalidade: ${mort}${obs ? ' • ' + obs : ''}`,
+          valor: null
+        });
+      } else if (tipo === 'despesa') {
+        const cat = document.getElementById('desp-cat')?.value || 'Ração';
+        const val = Number(document.getElementById('desp-val')?.value || 0);
+        const desc = document.getElementById('desp-desc')?.value || cat;
+        state.registros.unshift({
+          id: Date.now(),
+          tipo: 'despesa',
+          data: hoje,
+          titulo: `${cat} — ${desc}`,
+          detalhe: state.receiptPreview ? `Comprovante anexado: ${state.receiptPreview.name}` : 'Lançamento financeiro',
+          valor: -Math.abs(val)
+        });
+        state.receiptPreview = null;
+      } else if (tipo === 'venda') {
+        const qtd = document.getElementById('vend-qtd')?.value || 0;
+        const val = Number(document.getElementById('vend-val')?.value || 0);
+        const canal = document.getElementById('vend-canal')?.value || 'Feira Livre';
+        const status = document.getElementById('vend-status')?.value || 'Pago';
+        const unit = state.profile === 'poedeiras' ? 'dúzias' : 'kg vivos';
+        state.registros.unshift({
+          id: Date.now(),
+          tipo: 'venda',
+          data: hoje,
+          titulo: `Venda ${canal} — ${qtd} ${unit}`,
+          detalhe: `Status: ${status}`,
+          valor: Math.abs(val)
+        });
+      }
+      Services.SoundAlertService.play('sucesso');
+      Services.NotificationService.toast('Apontamento salvo com sucesso!', 'success');
+      renderApp();
+    }
+
+    function deleteRegistro(id) {
+      state.registros = state.registros.filter(r => r.id !== id);
+      Services.NotificationService.toast('Lançamento removido do histórico.', 'info');
+      renderApp();
+    }
+
+    function renderRegistro() {
+      const isPoedeiras = state.profile === 'poedeiras';
+      return `
+        <div class="space-y-5 animate-view max-w-4xl mx-auto">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Apontamento Diário Rápido (&lt; 60s)</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Interface mobile-first para lançar manejo, despesas e vendas direto do galpão.</p>
+          </div>
+
+          <div class="flex gap-2 bg-white dark:bg-night-800 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800">
+            ${[
+              { k: 'manejo', label: '1. Manejo', icon: 'clipboard-check' },
+              { k: 'despesas', label: '2. Despesas', icon: 'receipt' },
+              { k: 'vendas', label: '3. Vendas', icon: 'shopping-bag' }
+            ].map(tab => `
+              <button onclick="state.registroTab='${tab.k}'; renderApp()" class="flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${state.registroTab === tab.k ? 'bg-agro-600 text-white shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}">
+                <i data-lucide="${tab.icon}" class="w-4 h-4"></i>
+                <span>${tab.label}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            ${state.registroTab === 'manejo' ? `
+              <form onsubmit="event.preventDefault(); submitRegistro('manejo')" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">${isPoedeiras ? 'Ovos Coletados (un.)' : 'Peso Médio Amostral (kg)'}</label>
+                  <input id="reg-qtd" type="number" step="${isPoedeiras ? '1' : '0.01'}" required value="${isPoedeiras ? '78' : '2.42'}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Consumo de Ração (kg)</label>
+                  <input id="reg-racao" type="number" step="0.1" required value="11.2" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Mortalidade (aves)</label>
+                  <input id="reg-mort" type="number" min="0" required value="0" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-xs font-bold mb-1.5">Observações (opcional)</label>
+                  <input id="reg-obs" placeholder="Ex.: 2 ovos quebrados, água limpa, aves ativas" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                </div>
+                <div class="sm:col-span-3">
+                  <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Salvar Manejo do Dia</button>
+                </div>
+              </form>
+            ` : state.registroTab === 'despesas' ? `
+              <form onsubmit="event.preventDefault(); submitRegistro('despesa')" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Categoria</label>
+                  <select id="desp-cat" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-semibold">
+                    <option>Ração / Insumos</option>
+                    <option>Pintinhos / Frangas</option>
+                    <option>Vacina / Sanidade</option>
+                    <option>Energia / Água</option>
+                    <option>Embalagens</option>
+                    <option>Manutenção</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Valor (R$)</label>
+                  <input id="desp-val" type="number" step="0.01" required placeholder="150.00" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Descrição</label>
+                  <input id="desp-desc" required placeholder="Ex.: 2 sacos ração postura" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-xs font-bold mb-1.5">Foto do Comprovante (Opcional — Pronto para Supabase Storage)</label>
+                  <input type="file" accept="image/*" onchange="handleReceiptUpload(this)" class="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-agro-500/15 file:text-agro-600 dark:file:text-agro-400 cursor-pointer" />
+                  ${state.receiptPreview ? `<p class="text-xs text-emerald-500 font-semibold mt-1.5">📎 Anexado: ${escapeHtml(state.receiptPreview.name)}</p>` : ''}
+                </div>
+                <div class="sm:col-span-3">
+                  <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm cursor-pointer">Registrar Despesa</button>
+                </div>
+              </form>
+            ` : `
+              <form onsubmit="event.preventDefault(); submitRegistro('venda')" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Quantidade (${isPoedeiras ? 'dúzias' : 'kg vivos'})</label>
+                  <input id="vend-qtd" type="number" step="0.5" required value="${isPoedeiras ? '10' : '25'}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Valor Total (R$)</label>
+                  <input id="vend-val" type="number" step="0.01" required value="${isPoedeiras ? '180.00' : '287.50'}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Canal / Cliente</label>
+                  <select id="vend-canal" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-semibold">
+                    <option>Feira Livre</option>
+                    <option>Consumidor Final (WhatsApp)</option>
+                    <option>Mercado Local</option>
+                    <option>Restaurante / Padaria</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1.5">Pagamento</label>
+                  <select id="vend-status" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm font-semibold">
+                    <option>Pago (Pix)</option>
+                    <option>Pago (Dinheiro)</option>
+                    <option>A Receber</option>
+                  </select>
+                </div>
+                <div class="sm:col-span-2 lg:col-span-4">
+                  <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Registrar Venda</button>
+                </div>
+              </form>
+            `}
+          </div>
+
+          <!-- Histórico Editável -->
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <h3 class="font-bold text-sm mb-3">Últimos Lançamentos</h3>
+            <div class="divide-y divide-slate-100 dark:divide-slate-800">
+              ${state.registros.map(r => `
+                <div class="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${r.tipo==='venda' ? 'bg-emerald-500/15 text-emerald-500' : r.tipo==='despesa' ? 'bg-red-500/15 text-red-500' : 'bg-sky-500/15 text-sky-400'}">${r.tipo}</span>
+                      <span class="text-[11px] text-slate-400">${r.data}</span>
+                    </div>
+                    <p class="text-xs sm:text-sm font-bold mt-1">${escapeHtml(r.titulo)}</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(r.detalhe)}</p>
+                  </div>
+                  <div class="flex items-center gap-3 shrink-0">
+                    ${r.valor !== null ? `<span class="text-sm font-extrabold ${r.valor >= 0 ? 'text-emerald-500' : 'text-red-500'}">${r.valor >= 0 ? '+' : ''}${formatBRL(r.valor)}</span>` : ''}
+                    <button onclick="deleteRegistro(${r.id})" title="Desfazer lançamento" class="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer">
+                      <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 9. ROTA 3: GESTÃO DE LOTES E ESCALONAMENTO (/lotes)
+    // =========================================================================
+    function addNewLote() {
+      const nome = document.getElementById('nl-nome')?.value;
+      const linhagem = document.getElementById('nl-linhagem')?.value || 'Embrapa 051';
+      const aves = Number(document.getElementById('nl-aves')?.value || 100);
+      if (!nome) return;
+      state.lotes.push({
+        id: 'L-2027-0' + (state.lotes.length + 1),
+        nome,
+        perfil: state.profile,
+        linhagem,
+        avesIniciais: aves,
+        avesAtuais: aves,
+        entrada: new Date().toISOString().slice(0, 10),
+        semanaAtual: 1,
+        totalSemanas: 90,
+        diaAtual: 1,
+        totalDias: 42,
+        fase: state.profile === 'poedeiras' ? 'Recria Inicial' : 'Inicial',
+        taxaPostura: 0,
+        pesoMedio: 0.05,
+        status: 'ativo'
+      });
+      Services.SoundAlertService.play('sucesso');
+      Services.NotificationService.toast(`Lote "${nome}" cadastrado!`, 'success');
+      renderApp();
+    }
+
+    function renderLotes() {
+      const multi = hasAccess('produtor');
+      const lotesVisiveis = multi ? state.lotes : [state.lotes[0]];
+
+      return `
+        <div class="space-y-5 animate-view">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl sm:text-2xl font-extrabold">Gestão de Lotes &amp; Escalonamento</h2>
+              <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Planejamento de ciclo (~90 semanas Postura / 42–45 dias Corte) sem misturar perfis no mesmo galpão.</p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              ${multi ? 'Multi-Lote Liberado' : 'Plano Essencial: 1 Lote Ativo'}
+            </span>
+          </div>
+
+          <!-- Alerta Estratégico de Escalonamento -->
+          <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 flex items-start gap-3">
+            <i data-lucide="calendar-clock" class="w-5 h-5 text-amber-500 shrink-0 mt-0.5"></i>
+            <div class="text-xs sm:text-sm">
+              <p class="font-bold text-amber-800 dark:text-amber-300">Alerta de Escalonamento (Oferta Constante)</p>
+              <p class="text-amber-700/90 dark:text-amber-200/80 mt-0.5">O <strong>Lote 02 (Recria — Semana 12)</strong> entrará em postura em ~6 semanas, cobrindo a futura queda gradual do Lote 01 e evitando falta de ovos na feira.</p>
+            </div>
+          </div>
+
+          <!-- Cards de Lotes com Barra de Progresso -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            ${lotesVisiveis.map(l => {
+              const isP = l.perfil === 'poedeiras';
+              const pct = isP ? Math.min(100, Math.round((l.semanaAtual / l.totalSemanas) * 100)) : Math.min(100, Math.round((l.diaAtual / l.totalDias) * 100));
+              const mortPct = (((l.avesIniciais - l.avesAtuais) / l.avesIniciais) * 100).toFixed(1);
+              return `
+                <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${isP ? 'bg-amber-500/15 text-amber-500' : 'bg-emerald-500/15 text-emerald-500'}">
+                        ${isP ? '🥚 Poedeiras' : '🍗 Corte'} • ${l.id}
+                      </span>
+                      <h3 class="font-extrabold text-base mt-1.5">${escapeHtml(l.nome)}</h3>
+                      <p class="text-xs text-slate-500 dark:text-slate-400">Linhagem: ${escapeHtml(l.linhagem)} • Entrada: ${l.entrada}</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-night-900">${escapeHtml(l.fase)}</span>
+                  </div>
+
+                  <div>
+                    <div class="flex justify-between text-xs font-bold mb-1.5">
+                      <span>Evolução do Ciclo</span>
+                      <span>${isP ? `Semana ${l.semanaAtual} de ${l.totalSemanas}` : `Dia ${l.diaAtual} de ${l.totalDias}`} (${pct}%)</span>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-slate-100 dark:bg-night-900 overflow-hidden">
+                      <div class="h-full rounded-full ${isP ? 'bg-amber-500' : 'bg-agro-500'}" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-night-900">
+                      <p class="text-[10px] text-slate-400 font-bold">AVES ATIVAS</p>
+                      <p class="text-sm font-extrabold mt-0.5">${l.avesAtuais}/${l.avesIniciais}</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-night-900">
+                      <p class="text-[10px] text-slate-400 font-bold">MORTALIDADE</p>
+                      <p class="text-sm font-extrabold mt-0.5">${mortPct}%</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-night-900">
+                      <p class="text-[10px] text-slate-400 font-bold">${isP ? 'POSTURA' : 'PESO MÉDIO'}</p>
+                      <p class="text-sm font-extrabold mt-0.5 text-agro-500">${isP ? l.taxaPostura + '%' : l.pesoMedio + ' kg'}</p>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center justify-end gap-2 pt-1">
+                    <button onclick="Services.ReportService.downloadPDF('Relatório Consolidado — ${escapeHtml(l.nome)}', ['Lote: ${l.id} (${escapeHtml(l.linhagem)})', 'Aves Ativas: ${l.avesAtuais} de ${l.avesIniciais}', 'Fase Atual: ${escapeHtml(l.fase)}', 'Status Sanitário: Conforme'], 'fechamento_${l.id}.pdf')" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer">
+                      Exportar Relatório PDF
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Formulário Rápido de Novo Lote -->
+          ${multi ? `
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <h3 class="font-bold text-sm mb-3">Cadastrar Novo Lote (${state.profile === 'poedeiras' ? 'Poedeiras' : 'Corte'})</h3>
+              <form onsubmit="event.preventDefault(); addNewLote()" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <input id="nl-nome" required placeholder="Nome (ex: Lote 03 — Galpão C)" class="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="nl-linhagem" required value="${state.profile === 'poedeiras' ? 'Embrapa 051' : 'Cobb 500'}" placeholder="Linhagem" class="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="nl-aves" type="number" required value="100" placeholder="Qtd aves" class="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">+ Adicionar Lote</button>
+              </form>
+            </div>
+          ` : renderBetaLock('Gestão Multi-Lote Escalonada', 'Gerencie múltiplos galpões e lotes em paralelo para manter oferta constante de ovos ou frangos o ano todo.', 'produtor')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 10. ROTA 4: PAINEL FINANCEIRO "STATUS INVEST DA GRANJA" (/financeiro)
+    // =========================================================================
+    function renderFinanceiro() {
+      const isP = state.profile === 'poedeiras';
+      const custoUnit = isP ? 12.29 : 5.12;
+      const precoVenda = isP ? 18.00 : 11.50;
+      const margemUnit = precoVenda - custoUnit;
+      const margemPct = ((margemUnit / precoVenda) * 100).toFixed(1);
+      const custoTotalMes = isP ? 2213 : 1380;
+      const breakEven = Math.ceil(custoTotalMes / precoVenda);
+      const prodAtual = isP ? 180 : 265;
+
+      return `
+        <div class="space-y-5 animate-view">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-xl sm:text-2xl font-extrabold">Painel Financeiro — "Status Invest da Granja"</h2>
+              <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                Base econômica 2026 (100 aves): ${isP ? 'R$ 2.213/mês • 180 dúzias/mês (75% postura)' : 'Ref. ICPFrango/Embrapa • ~265 kg vivos por lote de 42 dias'}.
+              </p>
+            </div>
+          </div>
+
+          <!-- 4 Indicadores Principais -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Custo Unitário Real</p>
+              <p class="text-2xl font-extrabold mt-1">${formatBRL(custoUnit)}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">por ${isP ? 'dúzia (inclui deprec./trab.)' : 'kg vivo (64% ração)'}</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Margem Líquida</p>
+              <p class="text-2xl font-extrabold text-emerald-500 mt-1">${formatBRL(margemUnit)}</p>
+              <p class="text-[11px] text-emerald-500 font-bold mt-0.5">${margemPct}% sobre venda (${formatBRL(precoVenda)})</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Ponto de Equilíbrio</p>
+              <p class="text-2xl font-extrabold mt-1">${breakEven} ${isP ? 'dz' : 'kg'}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Produção atual: ${prodAtual} ${isP ? 'dz/mês' : 'kg/lote'}</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800">
+              <p class="text-[11px] font-bold uppercase text-slate-400">Eficiência Produtiva</p>
+              <p class="text-2xl font-extrabold text-amber-500 mt-1">${isP ? '75,8%' : '1,74 CA'}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${isP ? '1,83 kg ração / dúzia' : 'kg ração / kg carne viva'}</p>
+            </div>
+          </div>
+
+          <!-- Gráficos Financeiros -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="lg:col-span-2 bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <h3 class="font-bold text-sm mb-3">Receita vs. Custo vs. Lucro Líquido (6 Meses)</h3>
+              <div class="h-64"><canvas id="chart-fin-evol"></canvas></div>
+            </div>
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <h3 class="font-bold text-sm mb-3">Composição de Custos</h3>
+              <div class="h-64"><canvas id="chart-fin-pie"></canvas></div>
+            </div>
+          </div>
+
+          <!-- Fluxo de Caixa Projetado (Profissional) -->
+          ${hasAccess('profissional') ? `
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 class="font-bold text-sm">Fluxo de Caixa Projetado Multi-Lote (Próx. 4 Meses)</h3>
+                  <p class="text-xs text-slate-500 dark:text-slate-400">Inclui entrada do Lote 02 em postura no Mês 2 (dobra receita líquida mantendo custo fixo diluído).</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-agro-500/15 text-agro-500">Profissional</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                ${[
+                  { mes: 'Jan/2027', rec: 3240, cus: 2213 },
+                  { mes: 'Fev/2027', rec: 5120, cus: 3340 },
+                  { mes: 'Mar/2027', rec: 6300, cus: 3820 },
+                  { mes: 'Abr/2027', rec: 6480, cus: 3890 }
+                ].map(p => `
+                  <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200/70 dark:border-slate-800">
+                    <p class="font-bold text-slate-400">${p.mes}</p>
+                    <p class="text-lg font-extrabold text-emerald-500 mt-1">+${formatBRL(p.rec - p.cus)}</p>
+                    <p class="text-[10px] text-slate-500 mt-1">Rec: ${formatBRL(p.rec)} • Cus: ${formatBRL(p.cus)}</p>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : renderBetaLock('Fluxo de Caixa Projetado Multi-Lote', 'Projete receitas, custos de reposição de aves e lucro líquido para os próximos 6 meses considerando todos os lotes.', 'profissional')}
+        </div>
+      `;
+    }
+
+    function initFinanceiroCharts() {
+      const c = getChartColors();
+      const isP = state.profile === 'poedeiras';
+
+      const ctx1 = document.getElementById('chart-fin-evol');
+      if (ctx1) {
+        activeCharts.push(new Chart(ctx1, {
+          type: 'bar',
+          data: {
+            labels: ['Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
+            datasets: [
+              { label: 'Receita (R$)', data: isP ? [2980, 3100, 3240, 3180, 3310, 3420] : [2650, 2800, 2950, 2900, 3040, 3150], backgroundColor: '#10b981', borderRadius: 6 },
+              { label: 'Custo Total (R$)', data: isP ? [2180, 2200, 2213, 2240, 2195, 2213] : [1320, 1360, 1380, 1410, 1370, 1380], backgroundColor: '#64748b', borderRadius: 6 },
+              { label: 'Lucro Líquido (R$)', data: isP ? [800, 900, 1027, 940, 1115, 1207] : [1330, 1440, 1570, 1490, 1670, 1770], type: 'line', borderColor: '#f59e0b', backgroundColor: '#f59e0b', borderWidth: 2.5, tension: 0.3 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: c.text, font: { size: 11 } } } },
+            scales: {
+              x: { ticks: { color: c.text }, grid: { display: false } },
+              y: { ticks: { color: c.text }, grid: { color: c.grid } }
+            }
+          }
+        }));
+      }
+
+      const ctx2 = document.getElementById('chart-fin-pie');
+      if (ctx2) {
+        activeCharts.push(new Chart(ctx2, {
+          type: 'doughnut',
+          data: {
+            labels: isP ? ['Ração (R$ 990)', 'Trabalho Familiar (R$ 400)', 'Reposição Aves (R$ 250)', 'Embalagens/Sanid.', 'Outros/Deprec.'] : ['Ração (64%)', 'Pintinhos (18,5%)', 'Energia/Cama (8,5%)', 'Sanidade/Outros (9%)'],
+            datasets: [{
+              data: isP ? [990, 400, 250, 178, 395] : [64, 18.5, 8.5, 9],
+              backgroundColor: ['#10b981', '#f59e0b', '#3b82f6', '#8b5cf6', '#64748b'],
+              borderWidth: 0
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { color: c.text, font: { size: 10 }, boxWidth: 10 } } }
+          }
+        }));
+      }
+    }
+
+    // =========================================================================
+    // 11. ROTA 5: CENTRAL DE ALERTAS, RELÉS E ALERTAS SONOROS (/alertas)
+    // =========================================================================
+    function renderAlertas() {
+      return `
+        <div class="space-y-5 animate-view">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Central de Alertas, Relés &amp; Sons</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Configure acionamentos automáticos, limites térmicos e diferentes tons/tempos de alerta sonoro.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Controle de Relés -->
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h3 class="font-bold text-sm">Controle de Relés (Manual / Automático)</h3>
+              ${state.relays.map(r => {
+                const unlocked = hasAccess(r.minPlan);
+                return `
+                  <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 ${unlocked ? '' : 'opacity-65'}">
+                    <div>
+                      <p class="text-xs sm:text-sm font-bold">${escapeHtml(r.name)}</p>
+                      <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(r.desc)} • Modo: <strong>${r.mode.toUpperCase()}</strong></p>
+                    </div>
+                    <button onclick="toggleRelay('${r.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 ${!unlocked ? 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300' : r.on ? 'bg-emerald-500 text-white shadow-sm' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+                      ${!unlocked ? PLAN_LABEL[r.minPlan] : r.on ? 'LIGADO' : 'DESLIGADO'}
+                    </button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Limites & Log de Eventos -->
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+              <h3 class="font-bold text-sm">Limites de Segurança &amp; Fotoperíodo</h3>
+              <div class="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label class="font-bold text-slate-500 block mb-1">Temp. Máx. Crítica (°C)</label>
+                  <input type="number" step="0.5" value="${state.limits.tempMax}" onchange="state.limits.tempMax=Number(this.value); Services.NotificationService.toast('Limite térmico salvo!','success')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 font-bold" />
+                </div>
+                <div>
+                  <label class="font-bold text-slate-500 block mb-1">Caixa d'Água Mín. (%)</label>
+                  <input type="number" value="${state.limits.aguaMin}" onchange="state.limits.aguaMin=Number(this.value); Services.NotificationService.toast('Limite de água salvo!','success')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 font-bold" />
+                </div>
+                <div>
+                  <label class="font-bold text-slate-500 block mb-1">Luz 16h — Início</label>
+                  <input type="time" value="${state.limits.luzInicio}" onchange="state.limits.luzInicio=this.value" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 font-bold" />
+                </div>
+                <div>
+                  <label class="font-bold text-slate-500 block mb-1">Luz 16h — Fim</label>
+                  <input type="time" value="${state.limits.luzFim}" onchange="state.limits.luzFim=this.value" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 font-bold" />
+                </div>
+              </div>
+
+              <div>
+                <h4 class="font-bold text-xs uppercase text-slate-400 mb-2">Log Recente de Eventos</h4>
+                <div class="space-y-2 max-h-36 overflow-y-auto">
+                  ${state.alertLogs.map(l => `
+                    <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-night-900 text-xs flex items-start gap-2">
+                      <span class="font-mono text-[10px] font-bold text-slate-400 shrink-0">${l.hora}</span>
+                      <span class="${l.nivel === 'critico' ? 'text-red-500 font-bold' : ''}">${escapeHtml(l.msg)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Painel Completo de Alertas Sonoros (Diferentes Tons e Tempos) -->
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-sm flex items-center gap-2">
+                  <i data-lucide="volume-2" class="w-4 h-4 text-agro-500"></i>
+                  Alertas Sonoros Personalizados (6 Tons e Tempos Distintos)
+                </h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Síntese acústica em tempo real (Tone.js) — cada gravidade possui timbre e cadência próprios.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 text-xs">
+                <label class="flex items-center gap-2 font-bold cursor-pointer">
+                  <input type="checkbox" ${state.sound.clickSounds ? 'checked' : ''} onchange="state.sound.clickSounds=this.checked; Services.NotificationService.toast(this.checked ? 'Som sutil de clique ativado.' : 'Som sutil de clique desativado.', 'info')" class="w-4 h-4 accent-agro-600 rounded cursor-pointer" />
+                  <span>Som sutil ao clicar</span>
+                </label>
+                <label class="flex items-center gap-2 font-bold">
+                  <span>Volume:</span>
+                  <input type="range" min="0.1" max="1" step="0.05" value="${state.sound.volume}" oninput="state.sound.volume=Number(this.value)" class="w-24 accent-agro-600" />
+                </label>
+                <label class="flex items-center gap-2 font-bold">
+                  <span>Repetição Emergência:</span>
+                  <select onchange="state.sound.repeatSec=Number(this.value)" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700">
+                    <option value="0" ${state.sound.repeatSec===0?'selected':''}>1x só</option>
+                    <option value="5" ${state.sound.repeatSec===5?'selected':''}>A cada 5s</option>
+                    <option value="8" ${state.sound.repeatSec===8?'selected':''}>A cada 8s</option>
+                    <option value="15" ${state.sound.repeatSec===15?'selected':''}>A cada 15s</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              ${Object.values(Services.SoundAlertService.patterns).map(p => {
+                const isPlaying = state.sound.testingKey === p.id;
+                const badgeStyle = p.severity === 'critico'
+                  ? 'bg-red-500/15 text-red-500'
+                  : p.severity === 'aviso'
+                    ? 'bg-amber-500/15 text-amber-500'
+                    : p.severity === 'sucesso'
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : 'bg-sky-500/15 text-sky-400';
+                return `
+                  <div class="p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-3 ${isPlaying ? 'border-agro-500 bg-agro-50/40 dark:bg-agro-500/10 ring-1 ring-agro-500/30' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-night-900/70'}">
+                    <div>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeStyle}">${p.badge}</span>
+                        ${isPlaying ? `
+                          <span class="flex items-end gap-0.5 h-3.5">
+                            <span class="w-1 h-2 bg-agro-500 rounded-full sound-bar"></span>
+                            <span class="w-1 h-3.5 bg-agro-500 rounded-full sound-bar" style="animation-delay:0.15s"></span>
+                            <span class="w-1 h-2.5 bg-agro-500 rounded-full sound-bar" style="animation-delay:0.3s"></span>
+                          </span>
+                        ` : ''}
+                      </div>
+                      <p class="font-bold text-xs sm:text-sm mt-2">${escapeHtml(p.label)}</p>
+                      <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">${escapeHtml(p.desc)}</p>
+                    </div>
+                    <button onclick="testSoundAlert('${p.id}')" class="w-full py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${isPlaying ? 'bg-agro-600 text-white' : 'bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-700 hover:border-agro-500'}">
+                      <i data-lucide="play" class="w-3.5 h-3.5"></i>
+                      <span>${isPlaying ? 'Tocando...' : 'Testar Tom'}</span>
+                    </button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 12. ROTA 6: COMPARADOR DE RAÇÃO E SUBPRODUTOS (/racao — Produtor+)
+    // =========================================================================
+    function getRacaoCalc() {
+      const subs = {
+        arroz: { nome: 'Farelo de Arroz Regional', precoKg: 1.45, maxRec: 25, nota: 'Ótimo custo-benefício em regiões arrozeiras; rico em energia.' },
+        algodao: { nome: 'Torta de Algodão', precoKg: 1.80, maxRec: 15, nota: 'Boa fonte proteica; respeitar limite máximo por conta do gossipol.' },
+        cervejaria: { nome: 'Resíduo de Cervejaria (Seco)', precoKg: 1.25, maxRec: 20, nota: 'Excelente fibra e proteína; ideal para reduzir custo em poedeiras.' },
+        milho: { nome: 'Milho Local Triturado', precoKg: 1.65, maxRec: 30, nota: 'Eleva pigmentação da gema e energia metabolizável.' }
+      };
+      const r = state.racao;
+      const sub = subs[r.subproduto] || subs.arroz;
+      const pct = Math.max(0, Math.min(40, Number(r.inclusaoPct || 0)));
+      const precoCom = Number(r.precoComercial || 3.0);
+      const precoMistura = precoCom * (1 - pct / 100) + sub.precoKg * (pct / 100);
+      const consumoMesKg = state.profile === 'poedeiras' ? 330 : 390;
+      const custoMesCom = consumoMesKg * precoCom;
+      const custoMesMix = consumoMesKg * precoMistura;
+      const economiaMes = Math.max(0, custoMesCom - custoMesMix);
+      const prodUnidades = state.profile === 'poedeiras' ? 180 : 265;
+      const economiaUnit = economiaMes / prodUnidades;
+      return { subs, sub, pct, precoCom, precoMistura, consumoMesKg, custoMesCom, custoMesMix, economiaMes, economiaUnit };
+    }
+
+    function applyRacaoFormula() {
+      const calc = getRacaoCalc();
+      Services.SoundAlertService.play('sucesso');
+      Services.NotificationService.toast(`Fórmula com ${calc.pct}% de ${calc.sub.nome} salva no histórico de dietas!`, 'success');
+    }
+
+    function renderRacao() {
+      if (!hasAccess('produtor')) {
+        return renderBetaLock(
+          'Comparador de Ração e Subprodutos Regionais',
+          'Compare ração comercial contra misturas com farelo de arroz, torta de algodão ou resíduo de cervejaria e acompanhe o impacto real no custo por dúzia ou kg.',
+          'produtor'
+        );
+      }
+
+      const calc = getRacaoCalc();
+      const isPoedeiras = state.profile === 'poedeiras';
+      const acimaRec = calc.pct > calc.sub.maxRec;
+
+      return `
+        <div class="space-y-5 animate-view">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Comparador de Ração e Subprodutos</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              A ração representa ${isPoedeiras ? '~45% do custo mensal' : '~64% do custo total do lote'}. Simule substituições regionais com segurança.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+              <h3 class="font-bold text-sm">Configurar Dieta Comparativa (100 Aves)</h3>
+
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Preço da Ração Comercial (R$/kg)</span>
+                  <span class="text-agro-500">${formatBRL(calc.precoCom)}/kg</span>
+                </div>
+                <input type="range" min="1.8" max="4.5" step="0.05" value="${calc.precoCom}" oninput="state.racao.precoComercial=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold mb-1.5">Subproduto Regional</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${Object.entries(calc.subs).map(([k, s]) => `
+                    <button onclick="state.racao.subproduto='${k}'; renderApp()" class="p-3 rounded-xl border text-left transition-all cursor-pointer ${state.racao.subproduto === k ? 'border-agro-500 bg-agro-50/50 dark:bg-agro-500/10 ring-1 ring-agro-500/30' : 'border-slate-200 dark:border-slate-800 hover:border-agro-500/60'}">
+                      <p class="text-xs font-bold">${escapeHtml(s.nome)}</p>
+                      <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${formatBRL(s.precoKg)}/kg • Máx rec.: ${s.maxRec}%</p>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Percentual de Inclusão na Mistura</span>
+                  <span class="${acimaRec ? 'text-amber-500' : 'text-agro-500'}">${calc.pct}%</span>
+                </div>
+                <input type="range" min="0" max="35" step="5" value="${calc.pct}" oninput="state.racao.inclusaoPct=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+                <p class="text-[11px] mt-1.5 ${acimaRec ? 'text-amber-500 font-semibold' : 'text-slate-500 dark:text-slate-400'}">
+                  ${acimaRec ? `⚠ Acima do recomendado (${calc.sub.maxRec}%) para ${escapeHtml(calc.sub.nome)}. Valide o balanceamento nutricional.` : escapeHtml(calc.sub.nota)}
+                </p>
+              </div>
+            </div>
+
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-4">
+              <div class="grid grid-cols-3 gap-2.5">
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Nova Ração</p>
+                  <p class="text-lg sm:text-xl font-extrabold mt-1">${formatBRL(calc.precoMistura)}</p>
+                  <p class="text-[10px] text-slate-400">por kg</p>
+                </div>
+                <div class="p-3 rounded-xl bg-agro-50 dark:bg-agro-500/10 border border-agro-200 dark:border-agro-500/20">
+                  <p class="text-[10px] font-bold uppercase text-agro-700 dark:text-agro-300">Economia/Mês</p>
+                  <p class="text-lg sm:text-xl font-extrabold text-agro-600 dark:text-agro-400 mt-1">${formatBRL(calc.economiaMes)}</p>
+                  <p class="text-[10px] text-agro-700/80 dark:text-agro-300/80">${calc.consumoMesKg} kg/mês</p>
+                </div>
+                <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20">
+                  <p class="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">Alívio Unit.</p>
+                  <p class="text-lg sm:text-xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">-${formatBRL(calc.economiaUnit)}</p>
+                  <p class="text-[10px] text-amber-700/80 dark:text-amber-300/80">por ${isPoedeiras ? 'dúzia' : 'kg vivo'}</p>
+                </div>
+              </div>
+
+              <div class="h-48"><canvas id="chart-racao-comp"></canvas></div>
+
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-3 text-xs">
+                <span>Troca registrada em <strong>10/12</strong> manteve ${isPoedeiras ? '<strong>76% de postura</strong> estável' : '<strong>CA 1,74</strong> dentro da meta'}.</span>
+                <button onclick="applyRacaoFormula()" class="px-3 py-1.5 rounded-lg bg-agro-600 hover:bg-agro-700 text-white font-bold shrink-0 cursor-pointer">Aplicar Dieta</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initRacaoChart() {
+      const ctx = document.getElementById('chart-racao-comp');
+      if (!ctx) return;
+      const c = getChartColors();
+      const calc = getRacaoCalc();
+      activeCharts.push(new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Ração 100% Comercial', `Mistura (${calc.pct}% ${calc.sub.nome.split(' ')[0]})`],
+          datasets: [{
+            label: 'Custo Mensal de Ração (R$)',
+            data: [Math.round(calc.custoMesCom), Math.round(calc.custoMesMix)],
+            backgroundColor: ['#64748b', '#10b981'],
+            borderRadius: 8
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: c.text }, grid: { display: false } },
+            y: { ticks: { color: c.text }, grid: { color: c.grid } }
+          }
+        }
+      }));
+    }
+
+    // =========================================================================
+    // 13. ROTA 7: CALENDÁRIO SANITÁRIO (/sanitario — Produtor+)
+    // =========================================================================
+    function toggleVacina(id) {
+      const v = state.vacinas.find(x => x.id === id);
+      if (v) { v.done = !v.done; Services.SoundAlertService.play('notificacao'); renderApp(); }
+    }
+
+    function toggleVazio(id) {
+      const c = state.vazioChecklist.find(x => x.id === id);
+      if (c) { c.done = !c.done; Services.SoundAlertService.play('notificacao'); renderApp(); }
+    }
+
+    function renderSanitario() {
+      if (!hasAccess('produtor')) {
+        return renderBetaLock(
+          'Calendário Sanitário & Checklist de Vazio Sanitário',
+          'Cronograma automático de vacinas, vermifugação e checklist passo a passo de limpeza/desinfecção do galpão.',
+          'produtor'
+        );
+      }
+
+      const doneCheck = state.vazioChecklist.filter(x => x.done).length;
+      const pctCheck = Math.round((doneCheck / state.vazioChecklist.length) * 100);
+
+      return `
+        <div class="space-y-5 animate-view">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Calendário Sanitário &amp; Vazio Sanitário</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Protocolo preventivo gerado automaticamente pela data de entrada do lote.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h3 class="font-bold text-sm">Cronograma de Vacinas &amp; Vermifugação</h3>
+              ${state.vacinas.map(v => `
+                <label class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 cursor-pointer">
+                  <div class="flex items-center gap-3">
+                    <input type="checkbox" ${v.done ? 'checked' : ''} onchange="toggleVacina('${v.id}')" class="w-4 h-4 accent-agro-600 rounded cursor-pointer" />
+                    <div>
+                      <p class="text-xs sm:text-sm font-bold ${v.done ? 'line-through text-slate-400' : ''}">${escapeHtml(v.nome)}</p>
+                      <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(v.fase)} • Data: ${v.data}</p>
+                    </div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${v.done ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'}">${v.done ? 'Concluída' : 'Agendada'}</span>
+                </label>
+              `).join('')}
+            </div>
+
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-sm">Checklist de Vazio Sanitário (7–10 dias)</h3>
+                <span class="text-xs font-extrabold text-agro-500">${pctCheck}%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-night-900 overflow-hidden">
+                <div class="h-full bg-agro-500 rounded-full transition-all" style="width:${pctCheck}%"></div>
+              </div>
+              <div class="space-y-2.5">
+                ${state.vazioChecklist.map(c => `
+                  <label class="p-3 rounded-xl bg-slate-50 dark:bg-night-900 flex items-start gap-3 cursor-pointer">
+                    <input type="checkbox" ${c.done ? 'checked' : ''} onchange="toggleVazio('${c.id}')" class="w-4 h-4 mt-0.5 accent-agro-600 rounded cursor-pointer" />
+                    <span class="text-xs sm:text-sm ${c.done ? 'line-through text-slate-400' : ''}">${escapeHtml(c.label)}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 14. ROTA 8: SIMULADOR DE INVESTIMENTOS "E SE?" (/simulador — Profissional)
+    // =========================================================================
+    function getSimCalc() {
+      const s = state.sim;
+      const isP = state.profile === 'poedeiras';
+      const lucroBaseMes = isP ? 1027 : 1550;
+      const impactoAves = (s.avesExtras / 100) * (isP ? 1027 : 1400);
+      const impactoRacao = -(s.varRacaoPct / 100) * (isP ? 990 : 880);
+      const impactoPreco = isP ? (s.precoVendaDz - 18) * 180 : (s.precoVendaKg - 11.5) * 265;
+      const lucroSimulado = Math.max(0, Math.round(lucroBaseMes + impactoAves + impactoRacao + impactoPreco));
+      const ganhoExtra = Math.max(1, lucroSimulado - lucroBaseMes + 120);
+      const paybackMeses = (s.investimento / ganhoExtra).toFixed(1);
+      return { lucroBaseMes, lucroSimulado, paybackMeses };
+    }
+
+    function renderSimulador() {
+      if (!hasAccess('profissional')) {
+        return renderBetaLock(
+          'Simulador de Investimentos "E se?"',
+          'Simule compra de equipamentos (ventiladores, nebulizadores), aumento do plantel e variações no preço de ração/venda com cálculo instantâneo de payback.',
+          'profissional'
+        );
+      }
+
+      const calc = getSimCalc();
+      const s = state.sim;
+      const isP = state.profile === 'poedeiras';
+
+      return `
+        <div class="space-y-5 animate-view">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Simulador Financeiro "E se?"</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Teste decisões de investimento antes de gastar, usando a base real da sua granja.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Novo Equipamento / Melhoria</span>
+                  <span class="text-agro-500">${formatBRL(s.investimento)}</span>
+                </div>
+                <input type="range" min="100" max="5000" step="50" value="${s.investimento}" oninput="state.sim.investimento=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Aumento de Plantel (+ aves)</span>
+                  <span class="text-agro-500">+${s.avesExtras} aves</span>
+                </div>
+                <input type="range" min="0" max="300" step="25" value="${s.avesExtras}" oninput="state.sim.avesExtras=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Variação no Preço da Ração</span>
+                  <span class="${s.varRacaoPct <= 0 ? 'text-emerald-500' : 'text-red-500'}">${s.varRacaoPct > 0 ? '+' : ''}${s.varRacaoPct}%</span>
+                </div>
+                <input type="range" min="-25" max="25" step="5" value="${s.varRacaoPct}" oninput="state.sim.varRacaoPct=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs font-bold mb-1">
+                  <span>Preço de Venda (${isP ? 'R$/dúzia caipira' : 'R$/kg vivo'})</span>
+                  <span class="text-amber-500">${formatBRL(isP ? s.precoVendaDz : s.precoVendaKg)}</span>
+                </div>
+                <input type="range" min="${isP ? 12 : 7}" max="${isP ? 28 : 18}" step="0.5" value="${isP ? s.precoVendaDz : s.precoVendaKg}" oninput="state.sim.${isP ? 'precoVendaDz' : 'precoVendaKg'}=Number(this.value); renderApp()" class="w-full accent-agro-600" />
+              </div>
+            </div>
+
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-4">
+              <div class="grid grid-cols-3 gap-2.5">
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Lucro Atual</p>
+                  <p class="text-lg font-extrabold mt-1">${formatBRL(calc.lucroBaseMes)}</p>
+                </div>
+                <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
+                  <p class="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Novo Lucro</p>
+                  <p class="text-lg font-extrabold text-emerald-500 mt-1">${formatBRL(calc.lucroSimulado)}</p>
+                </div>
+                <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20">
+                  <p class="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">Payback</p>
+                  <p class="text-lg font-extrabold text-amber-500 mt-1">${calc.paybackMeses} meses</p>
+                </div>
+              </div>
+              <div class="h-52"><canvas id="chart-sim-comp"></canvas></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initSimChart() {
+      const ctx = document.getElementById('chart-sim-comp');
+      if (!ctx) return;
+      const c = getChartColors();
+      const calc = getSimCalc();
+      activeCharts.push(new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Cenário Atual (Mês)', 'Cenário Simulado (Mês)'],
+          datasets: [{
+            data: [calc.lucroBaseMes, calc.lucroSimulado],
+            backgroundColor: ['#64748b', '#10b981'],
+            borderRadius: 10
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: c.text }, grid: { display: false } },
+            y: { ticks: { color: c.text }, grid: { color: c.grid } }
+          }
+        }
+      }));
+    }
+
+    // =========================================================================
+    // 15. ROTA 9: BEM-ESTAR E RASTREABILIDADE (/rastreabilidade — Profissional)
+    // =========================================================================
+    function downloadTracePDF() {
+      Services.ReportService.downloadPDF(
+        'Certificado de Bem-Estar Animal e Rastreabilidade',
+        [
+          `Propriedade: ${state.config.granjaNome} (${state.config.cidade})`,
+          'Lote Certificado: L-2026-01 — Poedeiras Caipiras (Embrapa 051)',
+          'Conforto Térmico (30 dias): 97,4% do tempo na faixa ideal (ITU médio 72,4)',
+          'Disponibilidade de Água Contínua: 100% monitorada por sensor de nível',
+          'Sanidade: 100% do calendário vacinal em dia (sem uso preventivo de antibióticos)',
+          'Código de Verificação: GM-TRACE-2026-SLZ-001'
+        ],
+        'certificado_rastreabilidade_granja.pdf'
+      );
+    }
+
+    function renderRastreabilidade() {
+      if (!hasAccess('profissional')) {
+        return renderBetaLock(
+          'Bem-Estar Animal & Selo QR Code de Rastreabilidade',
+          'Gere selos QR Code para colocar nas caixas de ovos ou embalagens, comprovando conforto térmico e manejo sustentável para vender com maior valor agregado.',
+          'profissional'
+        );
+      }
+
+      return `
+        <div class="space-y-5 animate-view max-w-4xl mx-auto">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Bem-Estar Animal &amp; Rastreabilidade</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Agregue valor na venda direta (caixa caipira a R$ 180 vs. industrial a R$ 40) com transparência auditada por sensores.</p>
+          </div>
+
+          <div class="bg-white dark:bg-night-800 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+            <div class="flex flex-col items-center justify-center p-5 rounded-2xl bg-white border border-slate-200 shadow-inner">
+              <div id="trace-qrcode"></div>
+              <p class="text-[11px] font-mono font-bold text-slate-700 mt-3">GM-TRACE-2026-SLZ-001</p>
+            </div>
+
+            <div class="md:col-span-2 space-y-3">
+              <span class="px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-500">✓ Selo Verificado por Telemetria IoT</span>
+              <h3 class="text-lg font-extrabold">${escapeHtml(state.config.granjaNome)} — ${escapeHtml(state.config.cidade)}</h3>
+              <div class="grid grid-cols-2 gap-2.5 text-xs">
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900">
+                  <p class="text-slate-400 font-bold">CONFORTO TÉRMICO</p>
+                  <p class="text-base font-extrabold text-emerald-500 mt-0.5">97,4% Ideal</p>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-night-900">
+                  <p class="text-slate-400 font-bold">ÁGUA &amp; BEM-ESTAR</p>
+                  <p class="text-base font-extrabold text-sky-400 mt-0.5">100% Contínuo</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2.5 pt-2">
+                <button onclick="downloadTracePDF()" class="px-4 py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer">
+                  <i data-lucide="file-down" class="w-4 h-4"></i> Baixar Certificado PDF
+                </button>
+                <button onclick="copyTextToClipboard('https://granjamodular.app/trace/GM-TRACE-2026-SLZ-001', 'Link público de rastreabilidade copiado!')" class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 font-bold text-xs cursor-pointer">
+                  Copiar Link Público
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initTraceQRCode() {
+      const el = document.getElementById('trace-qrcode');
+      if (el && typeof QRCode !== 'undefined') {
+        el.innerHTML = '';
+        new QRCode(el, {
+          text: 'https://granjamodular.app/trace/GM-TRACE-2026-SLZ-001',
+          width: 150,
+          height: 150,
+          colorDark: '#0f172a',
+          colorLight: '#ffffff'
+        });
+      }
+    }
+
+    // =========================================================================
+    // 16. ROTA 10: PLANOS & PIX SANDBOX (/planos — Todos a R$ 0,00 Beta)
+    // =========================================================================
+    function renderPlanos() {
+      const plans = [
+        {
+          key: 'essencial',
+          name: 'Essencial',
+          sub: '"O Seguro do Galpão"',
+          futurePrice: 'R$ 19/mês',
+          kit: 'Kit IoT: R$ 300 a R$ 450',
+          items: ['Temp/Umidade + Nível de Água + Queda AC/Bateria', '1 Relé (Luz 16h OU Ventilação)', 'Alertas críticos + Registro < 60s', '1 Lote ativo + Financeiro básico']
+        },
+        {
+          key: 'produtor',
+          name: 'Produtor',
+          sub: '"O Status Invest da Granja"',
+          futurePrice: 'R$ 59/mês',
+          kit: 'Kit IoT: R$ 500 a R$ 850',
+          highlight: true,
+          items: ['Tudo do Essencial + Múltiplos Relés', '2º ponto térmico + Temp. da Água', 'Multi-lote escalonado (~90 semanas)', 'Comparador de Ração + Calendário Sanitário']
+        },
+        {
+          key: 'profissional',
+          name: 'Profissional',
+          sub: '"Eficiência Total"',
+          futurePrice: 'R$ 129/mês',
+          kit: 'Kit IoT: R$ 950 a R$ 1.800+',
+          items: ['Tudo do Produtor + Gases (NH₃/CO₂) + Cama + Vazão', 'Simulador de Investimentos "E se?"', 'Certificado PDF + QR Code Rastreabilidade', 'Fluxo Projetado Multi-Lote + Multi-Usuário']
+        }
+      ];
+
+      return `
+        <div class="space-y-6 animate-view">
+          <div class="text-center max-w-2xl mx-auto">
+            <span class="px-3 py-1 rounded-full text-xs font-extrabold bg-agro-500/15 text-agro-500">FASE BETA / COBAIA — TODOS OS PLANOS LIBERADOS A R$ 0,00</span>
+            <h2 class="text-2xl sm:text-3xl font-extrabold mt-2">Planos &amp; Checkout Pix Sandbox</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">Teste o fluxo completo de assinatura via Pix (QR Code + Copia e Cola + Recibo PDF) sem nenhum custo.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            ${plans.map(p => {
+              const current = state.plan === p.key;
+              return `
+                <div class="bg-white dark:bg-night-800 rounded-3xl p-6 border ${current ? 'border-agro-500 ring-2 ring-agro-500/30' : 'border-slate-200 dark:border-slate-800'} flex flex-col justify-between space-y-5">
+                  <div>
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-lg font-extrabold">${p.name}</h3>
+                      ${current ? '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-agro-500 text-white">ATIVO</span>' : ''}
+                    </div>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">${p.sub}</p>
+                    <div class="mt-4">
+                      <span class="text-xs line-through text-slate-400">${p.futurePrice}</span>
+                      <div class="flex items-baseline gap-1.5">
+                        <span class="text-3xl font-extrabold text-agro-500">R$ 0,00</span>
+                        <span class="text-xs font-bold text-slate-400">/mês (Beta)</span>
+                      </div>
+                      <p class="text-[11px] text-slate-500 mt-1">${p.kit}</p>
+                    </div>
+                    <ul class="mt-4 space-y-2 text-xs">
+                      ${p.items.map(it => `<li class="flex items-start gap-2"><i data-lucide="check" class="w-4 h-4 text-agro-500 shrink-0"></i><span>${it}</span></li>`).join('')}
+                    </ul>
+                  </div>
+
+                  <button onclick="Services.PixPaymentService.startCheckout('${p.key}')" class="w-full py-3 rounded-xl font-bold text-xs sm:text-sm cursor-pointer transition-all ${current ? 'bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800' : 'bg-agro-600 hover:bg-agro-700 text-white shadow-lg shadow-agro-600/20'}">
+                    ${current ? 'Testar Pix Novamente' : `Ativar ${p.name} (Pix Teste R$ 0)`}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Histórico de Faturas / Recibos -->
+          <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+            <h3 class="font-bold text-sm mb-3">Histórico de Faturas &amp; Recibos</h3>
+            <div class="divide-y divide-slate-100 dark:divide-slate-800">
+              ${state.invoices.map(inv => `
+                <div class="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p class="font-bold">${inv.id} — ${escapeHtml(inv.plano)}</p>
+                    <p class="text-slate-500 dark:text-slate-400">${inv.data} • ${escapeHtml(inv.status)}</p>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="font-extrabold text-emerald-500">${formatBRL(inv.valor)}</span>
+                    <button onclick="Services.ReportService.downloadPDF('Recibo de Assinatura — ${inv.id}', ['Plano: ${escapeHtml(inv.plano)}', 'Data: ${inv.data}', 'Valor Pago: R$ 0,00 (Fase Beta / Cobaia)', 'Status: ${escapeHtml(inv.status)}'], 'recibo_${inv.id}.pdf')" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 font-bold cursor-pointer">
+                      Baixar PDF
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderModal() {
+      const root = document.getElementById('modal-root');
+      if (!root) return;
+      if (!state.pixModal) { root.innerHTML = ''; return; }
+
+      const m = state.pixModal;
+      const mins = String(Math.floor(m.remainingSec / 60)).padStart(2, '0');
+      const secs = String(m.remainingSec % 60).padStart(2, '0');
+
+      root.innerHTML = `
+        <div class="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="bg-white dark:bg-night-800 w-full max-w-md rounded-3xl p-6 border border-slate-200 dark:border-slate-700 shadow-2xl animate-view space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-[10px] font-extrabold uppercase text-agro-500">Checkout Pix Sandbox</span>
+                <h3 class="text-lg font-extrabold">Plano ${PLAN_LABEL[m.planKey]} — R$ 0,00</h3>
+              </div>
+              <button onclick="Services.PixPaymentService.close()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">&times;</button>
+            </div>
+
+            ${m.paid ? `
+              <div class="text-center py-6 space-y-3">
+                <div class="w-14 h-14 mx-auto rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+                  <i data-lucide="check-circle-2" class="w-8 h-8"></i>
+                </div>
+                <p class="font-extrabold text-base">Pagamento Sandbox Aprovado!</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">O plano <strong>${PLAN_LABEL[m.planKey]}</strong> já está ativo em sua conta e o recibo foi adicionado ao histórico.</p>
+                <button onclick="Services.PixPaymentService.close()" class="w-full py-2.5 rounded-xl bg-agro-600 text-white font-bold text-sm cursor-pointer">Concluir</button>
+              </div>
+            ` : `
+              <div class="flex flex-col items-center p-4 rounded-2xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-800">
+                <div id="pix-qrcode-box" class="p-2 bg-white rounded-xl"></div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">Expira em <strong id="pix-countdown" class="font-mono text-amber-500">${mins}:${secs}</strong></p>
+              </div>
+
+              <div>
+                <label class="block text-[11px] font-bold text-slate-400 mb-1">Pix Copia e Cola (Sandbox)</label>
+                <div class="flex gap-2">
+                  <input readonly value="${m.code}" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-[11px] font-mono truncate" />
+                  <button onclick="copyTextToClipboard('${m.code}', 'Código Pix Copia e Cola copiado!')" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold cursor-pointer">Copiar</button>
+                </div>
+              </div>
+
+              <button onclick="Services.PixPaymentService.approveSandbox()" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm shadow-lg shadow-agro-600/25 cursor-pointer">
+                ✓ Simular Pagamento Aprovado (Webhook)
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 17. ROTA 11: CONFIGURAÇÕES, HARDWARE IOT & BACKUP (/config)
+    // =========================================================================
+    function saveConfigForm() {
+      state.config.granjaNome = document.getElementById('cfg-granja').value;
+      state.config.cidade = document.getElementById('cfg-cidade').value;
+      state.config.whatsapp = document.getElementById('cfg-whats').value;
+      state.config.telegramChatId = document.getElementById('cfg-tg').value;
+      state.weather.city = state.config.cidade;
+      Services.SoundAlertService.play('sucesso');
+      Services.NotificationService.toast('Configurações salvas com sucesso!', 'success');
+      renderApp();
+    }
+
+    function exportAllJSON() {
+      const payload = { exportedAt: new Date().toISOString(), granja: state.config, lotes: state.lotes, registros: state.registros, telemetriaAtual: state.telemetry };
+      Services.ReportService.downloadFile(JSON.stringify(payload, null, 2), 'backup_granja_modular.json', 'application/json');
+    }
+
+    function exportAllCSV() {
+      let csv = 'Data,Tipo,Titulo,Detalhe,Valor\n';
+      state.registros.forEach(r => {
+        csv += `"${r.data}","${r.tipo}","${r.titulo.replace(/"/g, '""')}","${r.detalhe.replace(/"/g, '""')}",${r.valor ?? ''}\n`;
+      });
+      Services.ReportService.downloadFile(csv, 'lancamentos_granja_modular.csv', 'text/csv;charset=utf-8;');
+    }
+
+    function renderConfig() {
+      return `
+        <div class="space-y-5 animate-view max-w-5xl mx-auto">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-extrabold">Configurações &amp; Dispositivos IoT</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Gerencie propriedade, pareamento ESP32, notificações, usuários e backup de dados.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Propriedade & Notificações -->
+            <form onsubmit="event.preventDefault(); saveConfigForm()" class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3.5">
+              <h3 class="font-bold text-sm">Perfil da Propriedade &amp; Notificações</h3>
+              <div>
+                <label class="block text-xs font-bold mb-1">Nome da Granja / Sítio</label>
+                <input id="cfg-granja" value="${escapeHtml(state.config.granjaNome)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold mb-1">Cidade / UF (Open-Meteo)</label>
+                <input id="cfg-cidade" value="${escapeHtml(state.config.cidade)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold mb-1">WhatsApp (Alertas)</label>
+                  <input id="cfg-whats" value="${escapeHtml(state.config.whatsapp)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold mb-1">Telegram Bot / Chat ID</label>
+                  <input id="cfg-tg" value="${escapeHtml(state.config.telegramChatId)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                </div>
+              </div>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-xs sm:text-sm cursor-pointer">Salvar Alterações</button>
+            </form>
+
+            <!-- Pareamento IoT (ESP32) -->
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-sm">Pareamento de Hardware (ESP32)</h3>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500">● ONLINE (${state.config.intervaloSeg}s)</span>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-night-900 space-y-2 text-xs">
+                <div class="flex justify-between">
+                  <span class="text-slate-400">Device ID:</span>
+                  <span class="font-mono font-bold">${state.config.deviceId}</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-slate-400">Endpoint REST:</span>
+                  <span class="font-mono text-[11px]">POST /api/device/telemetry</span>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold mb-1">X-Device-Token</label>
+                <div class="flex gap-2">
+                  <input readonly value="${state.config.deviceToken}" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 font-mono text-xs" />
+                  <button onclick="copyTextToClipboard('${state.config.deviceToken}', 'Token do ESP32 copiado!')" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold cursor-pointer">Copiar</button>
+                  <button onclick="Services.IoTService.renewToken()" class="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-500 text-xs font-bold cursor-pointer">Renovar</button>
+                </div>
+              </div>
+              <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-2">
+                <button onclick="exportAllJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer">Exportar Backup JSON</button>
+                <button onclick="exportAllCSV()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer">Exportar Lançamentos CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Multi-Usuário (Profissional) -->
+          ${hasAccess('profissional') ? `
+            <div class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-bold text-sm">Usuários e Permissões (Multi-Usuário)</h3>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-agro-500/15 text-agro-500">Profissional</span>
+              </div>
+              <div class="divide-y divide-slate-100 dark:divide-slate-800">
+                ${state.config.usuarios.map(u => `
+                  <div class="py-2.5 flex items-center justify-between text-xs">
+                    <div>
+                      <p class="font-bold">${escapeHtml(u.nome)}</p>
+                      <p class="text-slate-500 dark:text-slate-400">${escapeHtml(u.email)}</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-night-900 font-semibold">${escapeHtml(u.papel)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : renderBetaLock('Gestão Multi-Usuário e Permissões', 'Convide funcionários com acesso restrito (apenas Registro Diário e Alertas, sem visualizar o Financeiro).', 'profissional')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 18. SHELL PRINCIPAL (SIDEBAR + TOPBAR + CONTEÚDO) E RENDERIZADOR
+    // =========================================================================
+    function renderAppShell() {
+      const navItems = [
+        { id: 'dashboard', label: 'Visão Geral', icon: 'layout-dashboard', minPlan: 'essencial' },
+        { id: 'registro', label: 'Registro (<60s)', icon: 'clipboard-plus', minPlan: 'essencial' },
+        { id: 'lotes', label: 'Lotes & Ciclo', icon: 'layers', minPlan: 'essencial' },
+        { id: 'financeiro', label: 'Financeiro', icon: 'trending-up', minPlan: 'essencial' },
+        { id: 'alertas', label: 'Alertas & Sons', icon: 'bell-ring', minPlan: 'essencial' },
+        { id: 'racao', label: 'Ração & Subprod.', icon: 'wheat', minPlan: 'produtor' },
+        { id: 'sanitario', label: 'Sanitário', icon: 'shield-check', minPlan: 'produtor' },
+        { id: 'simulador', label: 'Simulador "E se?"', icon: 'sliders', minPlan: 'profissional' },
+        { id: 'rastreabilidade', label: 'Rastreabilidade', icon: 'qr-code', minPlan: 'profissional' },
+        { id: 'planos', label: 'Planos & Pix Teste', icon: 'credit-card', minPlan: 'essencial' },
+        { id: 'config', label: 'Configurações', icon: 'settings', minPlan: 'essencial' }
+      ];
+
+      const viewMap = {
+        dashboard: renderDashboard,
+        registro: renderRegistro,
+        lotes: renderLotes,
+        financeiro: renderFinanceiro,
+        alertas: renderAlertas,
+        racao: renderRacao,
+        sanitario: renderSanitario,
+        simulador: renderSimulador,
+        rastreabilidade: renderRastreabilidade,
+        planos: renderPlanos,
+        config: renderConfig
+      };
+
+      const renderCurrentView = viewMap[state.route] || renderDashboard;
+
+      return `
+        <div class="min-h-screen flex bg-slate-50 dark:bg-night-900">
+          <!-- Backdrop Mobile -->
+          ${state.mobileMenuOpen ? `<div onclick="state.mobileMenuOpen=false; renderApp()" class="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"></div>` : ''}
+
+          <!-- Sidebar -->
+          <aside class="fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white dark:bg-night-950 border-r border-slate-200 dark:border-slate-800/80 flex flex-col transition-transform duration-200 ${state.mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}">
+            <div class="p-4 flex items-center gap-3 border-b border-slate-100 dark:border-slate-800/80">
+              <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center shadow-md shadow-agro-600/25 shrink-0">
+                <i data-lucide="sprout" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0">
+                <p class="font-extrabold text-sm truncate">Granja Modular</p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(state.config.granjaNome)}</p>
+              </div>
+            </div>
+
+            <nav class="flex-1 overflow-y-auto p-3 space-y-1">
+              ${navItems.map(item => {
+                const active = state.route === item.id;
+                const unlocked = hasAccess(item.minPlan);
+                return `
+                  <button onclick="setRoute('${item.id}')" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${active ? 'bg-agro-600 text-white shadow-md shadow-agro-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-800'}">
+                    <span class="flex items-center gap-2.5 truncate">
+                      <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
+                      <span class="truncate">${item.label}</span>
+                    </span>
+                    ${!unlocked ? `<i data-lucide="lock" class="w-3.5 h-3.5 opacity-60 shrink-0"></i>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </nav>
+
+            <div class="p-3 border-t border-slate-100 dark:border-slate-800/80">
+              <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-night-900 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold truncate">${escapeHtml(state.user?.name || 'Produtor')}</p>
+                  <p class="text-[10px] text-agro-500 font-bold">Beta • ${PLAN_LABEL[state.plan]}</p>
+                </div>
+                <button onclick="Services.AuthService.logout()" title="Sair" class="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer">
+                  <i data-lucide="log-out" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Área Principal -->
+          <div class="flex-1 min-w-0 flex flex-col">
+            <!-- Header Superior -->
+            <header class="sticky top-0 z-30 bg-white/85 dark:bg-night-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-5 py-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <button onclick="state.mobileMenuOpen=!state.mobileMenuOpen; renderApp()" class="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-night-800 cursor-pointer">
+                    <i data-lucide="menu" class="w-5 h-5"></i>
+                  </button>
+
+                  <!-- Seletor de Plano Beta (Feature Flags) -->
+                  <div class="hidden sm:inline-flex bg-slate-100 dark:bg-night-800 p-1 rounded-xl text-[11px] font-bold">
+                    ${['essencial', 'produtor', 'profissional'].map(p => `
+                      <button onclick="setPlan('${p}')" class="px-2.5 py-1 rounded-lg cursor-pointer transition-all ${state.plan === p ? 'bg-agro-600 text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}">${PLAN_LABEL[p]}</button>
+                    `).join('')}
+                  </div>
+
+                  <!-- Seletor de Perfil -->
+                  <div class="inline-flex bg-slate-100 dark:bg-night-800 p-1 rounded-xl text-[11px] font-bold">
+                    <button onclick="setProfile('poedeiras')" class="px-2.5 py-1 rounded-lg cursor-pointer ${state.profile==='poedeiras' ? 'bg-amber-500 text-white' : 'text-slate-500 dark:text-slate-400'}">🥚 Poedeiras</button>
+                    <button onclick="setProfile('corte')" class="px-2.5 py-1 rounded-lg cursor-pointer ${state.profile==='corte' ? 'bg-agro-600 text-white' : 'text-slate-500 dark:text-slate-400'}">🍗 Corte</button>
+                  </div>
+                </div>
+
+                <!-- Emergência + Som + Dark Mode -->
+                <div class="flex items-center gap-2">
+                  <button onclick="Services.IoTService.toggleEmergency()" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-all ${state.emergencyActive ? 'bg-red-600 text-white animate-pulse' : 'bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/30'}">
+                    <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
+                    <span class="hidden md:inline">${state.emergencyActive ? 'Normalizar Galpão' : 'Simular Queda / Calor'}</span>
+                  </button>
+
+                  <button onclick="toggleSoundMute()" title="${state.sound.enabled ? 'Silenciar alertas sonoros' : 'Ativar alertas sonoros'}" class="p-2 rounded-xl bg-slate-100 dark:bg-night-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+                    <i data-lucide="${state.sound.enabled ? 'volume-2' : 'volume-x'}" class="w-4 h-4 ${state.sound.enabled ? 'text-agro-500' : 'text-slate-400'}"></i>
+                  </button>
+
+                  <button onclick="toggleTheme()" title="Alternar Modo Dark / Light" class="p-2 rounded-xl bg-slate-100 dark:bg-night-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+                    <i data-lucide="${state.theme === 'dark' ? 'sun' : 'moon'}" class="w-4 h-4 text-amber-400"></i>
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            <!-- Banner de Emergência Ativa -->
+            ${state.emergencyActive ? `
+              <div class="bg-red-600 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="siren" class="w-4 h-4 animate-bounce"></i>
+                  <span>EMERGÊNCIA NO GALPÃO: Rede AC caiu (na Bateria 82%) • Temperatura 33.4°C (ITU 84.9) • Caixa d'Água 22%!</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button onclick="stopEmergencySiren(); Services.NotificationService.toast('Sirene silenciada.', 'info')" class="px-3 py-1 rounded-lg bg-white/20 hover:bg-white/30 cursor-pointer">Silenciar Sirene</button>
+                  <button onclick="Services.IoTService.toggleEmergency()" class="px-3 py-1 rounded-lg bg-white text-red-600 cursor-pointer">Normalizar</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Conteúdo Principal -->
+            <main class="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+              ${renderCurrentView()}
+            </main>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderApp() {
+      try {
+        destroyCharts();
+        const root = document.getElementById('app');
+        if (!root) return;
+
+        root.innerHTML = state.user ? renderAppShell() : renderAuth();
+
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+
+        if (state.user) {
+          if (state.route === 'dashboard') initDashboardCharts();
+          if (state.route === 'financeiro') initFinanceiroCharts();
+          if (state.route === 'racao' && hasAccess('produtor')) initRacaoChart();
+          if (state.route === 'simulador' && hasAccess('profissional')) initSimChart();
+          if (state.route === 'rastreabilidade' && hasAccess('profissional')) initTraceQRCode();
+        }
+      } catch (err) {
+        console.error('Erro ao renderizar aplicação:', err);
+        const root = document.getElementById('app');
+        if (root) {
+          root.innerHTML = `<div class="p-8 text-center text-red-500 font-bold">Erro ao carregar interface: ${escapeHtml(err.message)}</div>`;
+        }
+      }
+    }
+
+    // Inicialização no carregamento da página
+    window.addEventListener('DOMContentLoaded', () => {
+      applyTheme();
+      renderApp();
+      Services.WeatherService.fetchLive();
+
+      // Som tátil bem sutil ao clicar em qualquer elemento da interface
+      document.addEventListener('pointerdown', (e) => {
+        if (e.button && e.button !== 0) return; // ignora botão direito
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const isInteractive = Boolean(
+          target.closest('button, a, input, select, textarea, label, [onclick], .sensor-card')
+        );
+        Services.SoundAlertService.playClick(isInteractive);
+      }, { passive: true });
+    });
+  </script>
+</body>
+</html>
