@@ -235,9 +235,14 @@ service cloud.firestore {
           || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
       }
 
-      match /sensor_latest/{metricKey} {
-        allow read: if canReadMetric(farmId, metricKey);
-        allow create, update: if deviceCanWriteMetric(farmId, metricKey);
+      // O ID inclui o UID do ESP32 para que várias placas não sobrescrevam
+      // a mesma métrica. A autorização usa metricKey do documento, não o ID.
+      match /sensor_latest/{readingId} {
+        allow read: if canReadMetric(farmId, resource.data.metricKey);
+        allow create, update: if deviceCanWriteMetric(
+          farmId,
+          request.resource.data.metricKey
+        );
         allow delete: if isAdmin();
       }
       match /sensor_history/{readingId} {
