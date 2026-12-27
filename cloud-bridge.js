@@ -971,7 +971,7 @@ const AdminBridge = {
       updates.canViewFinancials = canViewFinancials;
       auditDetails.canViewFinancials = canViewFinancials;
     }
-    if (typeof canControlRelays === 'boolean) {
+    if (typeof canControlRelays === 'boolean') {
       updates.canControlRelays = canControlRelays;
       auditDetails.canControlRelays = canControlRelays;
     }
