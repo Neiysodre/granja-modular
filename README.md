@@ -64,7 +64,7 @@ O Worker e as regras ainda exigem configuração/deploy nos respectivos consoles
 
 ## Integração Firebase — Lote 2
 
-O arquivo `cloud-bridge.js` implementa a ponte modular Firebase Web SDK 11.1.0: Authentication (e-mail/senha e Google), workspace inicial, leituras e gravações Firestore, telemetria, registros, lotes, configurações, alertas, anexos Cloudinary, localização, painel administrativo e exportação LGPD. Ele ainda não foi conectado ao `index.html`; essa integração visual e a troca controlada do provedor serão feitas nos lotes de frontend. Até lá, o site publicado continua no provedor anterior.
+O arquivo `cloud-bridge.js` implementa a ponte modular Firebase Web SDK 11.1.0: Authentication (e-mail/senha e Google), workspace, Firestore, telemetria, registros, lotes, configurações, alertas, anexos Cloudinary, localização, painel administrativo e exportação LGPD. Na branch de trabalho, o `index.html` já carrega essa ponte e o frontend usa Firebase para autenticação/dados e Cloudinary para anexos. A integração continua em validação e não foi publicada na branch `main`.
 
 ### ESP32-WROOM
 
@@ -90,13 +90,38 @@ O agendamento previsto é 03:00 em São Luís (06:00 UTC), com retenção de 30 
 
 ## Frontend Firebase — Lote 3
 
-O `index.html` existente foi preservado como base visual e passou a carregar `cloud-bridge.js` como módulo ES. A autenticação do frontend usa Firebase Authentication; o cadastro exige o aceite da versão dos Termos de Uso e da Política de Privacidade/LGPD, com registro de data e versão no documento de usuário.
+O `index.html` existente foi preservado como base visual e passou a carregar `cloud-bridge.js` como módulo ES. A autenticação do frontend usa Firebase Authentication; o cadastro exige o aceite da versão dos Termos de Uso e da Política de Privacidade/LGPD, com registro de data e versão no documento de usuário. O `index.html` também integra o módulo operacional do Lote 4 através de `lot4-ui.js` e do payload gzip `lot4-ui.payload.b64`; o carregador requer suporte do navegador à API `DecompressionStream` (disponível nos navegadores modernos).
 
 O arquivo `firebase-config.js` está presente com valores de exemplo para evitar uma referência quebrada e permitir que a aplicação abra em **Modo Demo**. Substitua seus campos pelos valores públicos do Firebase Web App para habilitar o acesso; não coloque tokens privados, senhas ou chaves de Service Account nele. O arquivo `firebase-config.example.js` continua como modelo.
 
 O Dashboard agora recebe `sensor_latest` por `onSnapshot`, exibe somente a interseção das métricas liberadas em `member.allowedMetrics` e `farmAllowedMetrics` (ou todas para Super Admin), distingue `MODO TESTE`, calcula `ONLINE/OFFLINE` com base no heartbeat e permite escolher a placa quando mais de um ESP32 estiver cadastrado. O drill-down permite selecionar uma métrica e visualizar suas amostras das últimas 24 horas no dispositivo escolhido. O painel Energia AC utiliza as amostras booleanas de `ac_ok` nas últimas 24 horas, sem inferir AC ou bateria em intervalos sem telemetria.
 
-A navegação inferior mobile e o hash routing foram adicionados. O resumo financeiro do Dashboard e o acesso à rota Financeiro são ocultados para membros sem `canViewFinancials`. A restrição das abas internas de despesas/vendas e das demais projeções financeiras será concluída no Lote 4.
+A navegação inferior mobile e o hash routing foram adicionados. O resumo financeiro do Dashboard e o acesso às rotas financeiras são ocultados para membros sem `canViewFinancials`; o Lote 4 também protege abas, lançamentos, simulador e saldos arquivados.
 
-**Estado da migração:** registros, lotes, configurações, autenticação e telemetria do frontend estão ligados à ponte Firebase no código da branch. Anexos antigos ainda usam temporariamente o Supabase até sua substituição por Cloudinary no Lote 4. As configurações reais do Firebase, as regras e os índices precisam ser publicados no Console Firebase antes dos testes autenticados. A branch não foi mesclada à `main`.
+**Estado da migração:** a branch de trabalho utiliza Firebase Authentication/Firestore para dados operacionais e Cloudinary assinado pelo Worker para anexos novos. Os artefatos antigos `supabase/` e `supabase-config.js` permanecem no repositório como referência de migração, mas não são carregados pela interface atual. A migração dos dados existentes do Supabase e a conversão das contas antigas para Firebase Authentication não são automáticas; planeje e execute essas etapas antes de aposentar o projeto Supabase.
 
+
+
+## Frontend operacional — Lote 4
+
+O módulo operacional está integrado na branch `feat/arquitetura-zero-cartao`:
+
+- **Registros:** manejo de postura/corte, despesas e vendas, filtros por tipo/período/descrição, edição e exclusão com confirmação. O financeiro é filtrado por `canViewFinancials` tanto na interface quanto nas Security Rules.
+- **Comprovantes:** imagens são redimensionadas no navegador e enviadas em JPEG; PDFs permanecem em formato original. O limite é 5 MB por arquivo. O Worker assina a solicitação de upload ao Cloudinary; URLs aceitas na abertura são apenas HTTPS do domínio `res.cloudinary.com`.
+- **Lotes:** cadastro, edição, encerramento e arquivo histórico. Ao encerrar, o resumo usa somente lançamentos vinculados ao `flockId`; um item pendente inicia o checklist de vazio sanitário, cuja execução precisa ser confirmada pelo responsável técnico.
+- **Financeiro e simulador:** vendas, despesas, fluxo de caixa ilustrativo e sensibilidade “E se?”. Não há promessa de retorno; quando não há ganho incremental, o simulador informa que não há retorno no cenário.
+- **Alertas e sensores:** telemetria, configurações de relés, comandos desejados e retorno físico, teste sonoro e teste de canais externos. O estado do relé só é confirmado por telemetria; um comando não comprova acionamento físico.
+- **Ração e sanidade:** comparador matemático de custo, proteína bruta, energia e cálcio; calendário sanitário por perfil, com registros persistidos no Firestore. Valores e protocolos devem ser conferidos pelo responsável técnico.
+- **Rastreabilidade:** código público e QR apontam para `#trace/{codigo}`. O documento público contém apenas campos explicitamente permitidos pelas regras; listas públicas não são permitidas.
+- **Configurações e Super Admin:** CEP, busca de cidade/coordenadas, clima Open-Meteo, estado do Worker, administração de usuários/granjas/dispositivos, permissões de sensores/financeiro/relés, auditoria e exportação JSON.
+- **Planos Beta:** telas demonstrativas e Pix sandbox local; o modal não gera QR Pix real, não cobra e não altera assinatura.
+
+### Configuração necessária antes de operação real
+
+1. Preencha `firebase-config.js` com os valores públicos do Firebase Web App e ative os provedores de Authentication usados pela aplicação. Autorize o domínio onde o site será hospedado.
+2. Publique `firebase/firestore.rules` e `firebase/firestore.indexes.json` no projeto Firebase. Teste as regras com contas owner, operator, administrador e dispositivo; em especial, confirme a interseção das métricas de membro/granja.
+3. Configure e publique o Cloudflare Worker com `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` e os segredos dos canais que realmente serão usados (ntfy, Discord e/ou WhatsApp). Ajuste origens CORS para o domínio do frontend.
+4. Configure `workerUrl` em `firebase-config.js`, configure o domínio autorizado do Firebase e execute os botões de saúde/teste do Worker.
+5. Verifique as permissões, os anexos, os relés, a telemetria e a rastreabilidade com dados de teste antes de liberar usuários reais.
+
+**Limites de validação desta entrega:** foram feitas verificações estáticas de sintaxe e integridade do pacote; não foi executado um teste ponta a ponta em navegador autenticado, Firebase Emulator/produção, Worker implantado, Cloudinary real ou hardware ESP32. O Firebase permanece em Modo Demo enquanto os valores de configuração forem placeholders. Nenhuma migração de dados Supabase foi realizada. A branch permanece separada da `main`.
