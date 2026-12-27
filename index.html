@@ -1129,6 +1129,219 @@
     // =========================================================================
     // 7. ROTA 1: DASHBOARD (/dashboard) + DRILL-DOWN 24H DE TODAS AS CAIXAS
     // =========================================================================
+    function getWeatherCondition(code) {
+      const value = toFiniteOrNull(code);
+      if (value === null) return { label: 'Condição indisponível', kind: 'cloudy', emoji: '☁️' };
+      if (value === 0) return { label: 'Céu limpo', kind: 'clear', emoji: '☀️' };
+      if (value === 1) return { label: 'Predominantemente limpo', kind: 'clear', emoji: '🌤️' };
+      if (value === 2 || value === 3) return { label: value === 2 ? 'Parcialmente nublado' : 'Nublado', kind: 'cloudy', emoji: '☁️' };
+      if (value === 45 || value === 48) return { label: 'Neblina', kind: 'fog', emoji: '🌫️' };
+      if ((value >= 51 && value <= 67) || (value >= 80 && value <= 82) || (value >= 71 && value <= 77)) return { label: 'Chuva / precipitação', kind: 'rain', emoji: '🌧️' };
+      if (value >= 95 && value <= 99) return { label: 'Trovoadas', kind: 'storm', emoji: '⛈️' };
+      return { label: 'Variação no tempo', kind: 'cloudy', emoji: '🌥️' };
+    }
+    function weatherDirectionCardinal(degrees) {
+      const value = toFiniteOrNull(degrees);
+      if (value === null) return '—';
+      return ['N','NE','L','SE','S','SO','O','NO'][Math.round((((value % 360) + 360) % 360) / 45) % 8];
+    }
+    function weatherText(value, digits = 0, unit = '') {
+      const number = toFiniteOrNull(value);
+      return number === null ? '—' : number.toFixed(digits).replace('.', ',') + unit;
+    }
+    function weatherClock(value) {
+      const text = String(value || '');
+      return text.length >= 16 ? text.slice(11,16) : '—';
+    }
+    function renderWeatherScene(condition, isDay) {
+      const sunOrMoon = condition.kind === 'clear'
+        ? (isDay ? '<span class=\'weather-sun\'></span>' : '<span class=\'weather-moon\'></span>')
+        : (isDay ? '<span class=\'weather-sun\' style=\'opacity:.45;transform:scale(.78)\'></span>' : '<span class=\'weather-moon\' style=\'opacity:.55\'></span>');
+      const cloud = condition.kind === 'clear' ? '' : '<span class=\'weather-cloud\'></span><span class=\'weather-cloud secondary\'></span>';
+      const rain = condition.kind === 'rain' || condition.kind === 'storm' ? '<span class=\'weather-rain\'></span>' : '';
+      const lightning = condition.kind === 'storm' ? '<span class=\'weather-lightning\'></span>' : '';
+      return '<div class=\'weather-scene\' aria-hidden=\'true\'>' + sunOrMoon + cloud + rain + lightning + '</div>';
+    }
+    function renderWeatherWidget(weather) {
+      const hasData = toFiniteOrNull(weather.temp) !== null;
+      const hour = new Date().getHours();
+      const isDay = toFiniteOrNull(weather.isDay) !== null ? Number(weather.isDay) === 1 : hour >= 6 && hour < 18;
+      const condition = getWeatherCondition(weather.weatherCode);
+      const weatherClass = 'weather-' + condition.kind + '-' + (isDay ? 'day' : 'night');
+      const apparent = weatherText(weather.apparent, 1, '°');
+      const windDirection = weatherDirectionCardinal(weather.windDirection);
+      const city = weather.city ? escapeHtml(weather.city) : 'Cidade não configurada';
+      const temperature = hasData ? weatherText(weather.temp, 1, '°') : '—';
+      const refreshLabel = weather.loading ? 'Atualizando…' : 'Atualizar';
+      const conditionLabel = hasData ? condition.label : (weather.loading ? 'Consultando condições externas' : 'Clima aguardando configuração');
+      const details = weather.error ? escapeHtml(weather.error) : (weather.observedAt ? 'Atualizado em ' + escapeHtml(weather.observedAt) : 'Toque para consultar previsão e detalhes');
+      return `<section class='weather-widget ${weatherClass}'>
+        <button type='button' class='weather-widget-main relative z-[1] w-full text-left pr-20 sm:pr-24' onclick='openWeatherModal()' aria-haspopup='dialog' aria-label='Abrir detalhes do clima externo'>
+          <div class='flex items-start justify-between gap-3'>
+            <div class='min-w-0 flex-1'>
+              <span class='inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-[10px] font-extrabold tracking-wide'>☁ CLIMA EXTERNO · OPEN-METEO</span>
+              <p class='mt-2 text-xs font-semibold text-white/85'>${city}</p>
+              <p class='mt-1 text-4xl sm:text-5xl font-extrabold tracking-tight'>${temperature}<span class='ml-1 text-2xl'>C</span></p>
+              <p class='mt-1 text-sm font-semibold text-white/95'>${escapeHtml(conditionLabel)}</p>
+              <p class='mt-1 text-[11px] text-white/75'>Sensação ${hasData ? apparent + 'C' : '—'} · Umidade ${weatherText(weather.umid,0,'%')}</p>
+            </div>
+            ${renderWeatherScene(condition,isDay)}
+          </div>
+          <div class='mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/20 pt-3 text-xs text-white/90'>
+            <span class='inline-flex items-center gap-1.5'><span aria-hidden='true'>➤</span> Vento ${weatherText(weather.vento,0,' km/h')} ${windDirection}</span>
+            <span class='inline-flex items-center gap-1.5'><span aria-hidden='true'>☂</span> Chuva hoje ${weatherText(weather.rainProbability,0,'%')}</span>
+          </div>
+          <div class='mt-2 flex items-center justify-between gap-2 text-[10px] text-white/70'><span>${details}</span><span class='font-bold text-white/90'>Ver detalhes completos ↗</span></div>
+        </button>
+        <button type='button' class='weather-refresh absolute right-3 top-3 z-[2] rounded-full border border-white/25 bg-slate-950/15 px-3 py-1.5 text-[10px] font-extrabold text-white backdrop-blur hover:bg-slate-950/25 disabled:opacity-60' onclick='event.stopPropagation();Services.WeatherService.fetchLive(true)' ${weather.loading ? 'disabled' : ''}>↻ ${refreshLabel}</button>
+      </section>`;
+    }
+    function destroyWeatherCharts() {
+      weatherCharts.forEach(chart => { try { chart.destroy(); } catch (_) {} });
+      weatherCharts = [];
+    }
+    function weatherModalKeydown(event) {
+      if (event.key === 'Escape' && weatherModalOpen) closeWeatherModal();
+    }
+    function openWeatherModal() {
+      if (state.route !== 'dashboard') return;
+      weatherModalOpen = true; weatherModalTab = 'now';
+      renderWeatherModal();
+      document.addEventListener('keydown', weatherModalKeydown);
+      if (!state.weather.loaded && state.config.cidade) Services.WeatherService.fetchLive();
+    }
+    function closeWeatherModal() {
+      if (!weatherModalOpen) return;
+      weatherModalOpen = false; destroyWeatherCharts();
+      document.removeEventListener('keydown', weatherModalKeydown);
+      const host = document.getElementById('weather-modal-host');
+      if (host) host.remove();
+    }
+    function setWeatherModalTab(tab) {
+      if (!['now','24h','7d','map'].includes(tab)) return;
+      weatherModalTab = tab; renderWeatherModal();
+    }
+    function setWeatherMapLayer(layer) {
+      weatherMapLayer = ['wind','rain','temp'].includes(layer) ? layer : 'wind';
+      renderWeatherModal();
+    }
+    function buildWeatherWindyUrl(embed = true) {
+      const latitude = toFiniteOrNull(state.weather.latitude), longitude = toFiniteOrNull(state.weather.longitude);
+      if (latitude === null || longitude === null) return '';
+      if (!embed) return 'https://www.windy.com/?' + latitude + ',' + longitude + ',7';
+      const url = new URL('https://embed.windy.com/embed.html');
+      url.search = new URLSearchParams({ type:'map', location:'coordinates', metricRain:'default', metricTemp:'default', metricWind:'default', zoom:'7', overlay:weatherMapLayer, product:'ecmwf', level:'surface', lat:String(latitude), lon:String(longitude), message:'true' }).toString();
+      return url.toString();
+    }
+    function weatherAdvice() {
+      const w = state.weather, advice = [];
+      const gust = toFiniteOrNull(w.windGusts), wind = toFiniteOrNull(w.vento), rain = toFiniteOrNull(w.rain), humidity = toFiniteOrNull(w.umid), temp = toFiniteOrNull(w.temp);
+      if ((gust !== null && gust >= 45) || (wind !== null && wind >= 30)) advice.push('Vento externo forte: confira cortinas, telas e objetos soltos no entorno.');
+      if ((rain !== null && rain >= 5) || (humidity !== null && humidity >= 88)) advice.push('Chuva ou umidade externa elevada: atenção a acessos, drenagem e áreas descobertas.');
+      if (temp !== null && temp >= 32 && humidity !== null && humidity >= 70) advice.push('Calor e umidade externos elevados: acompanhe o conforto térmico e a ventilação do galpão pelos sensores internos.');
+      if (!advice.length) advice.push('Sem sinal externo de atenção pelos limites simples deste painel. Continue acompanhando as condições reais do galpão.');
+      return advice;
+    }
+    function weatherMetricCard(label, value, unit = '', digits = 0) {
+      const number = toFiniteOrNull(value);
+      const display = number === null ? '—' : number.toFixed(digits).replace('.', ',') + unit;
+      return `<div class='weather-detail-card'><p class='text-[10px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400'>${escapeHtml(label)}</p><p class='mt-1 text-xl font-extrabold tabular-nums'>${escapeHtml(display)}</p></div>`;
+    }
+    function renderWeatherNowTab() {
+      const w = state.weather, condition = getWeatherCondition(w.weatherCode), direction = toFiniteOrNull(w.windDirection);
+      const angle = direction === null ? 0 : direction;
+      const advice = weatherAdvice();
+      if (toFiniteOrNull(w.temp) === null) return `<div class='rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center'><p class='font-bold'>${w.loading ? 'Consultando clima externo…' : 'Ainda não há dados meteorológicos'}</p><p class='mt-2 text-xs text-slate-500 dark:text-slate-400'>${escapeHtml(w.error || w.source || 'Configure uma cidade nas definições da granja e atualize a consulta.')}</p>${!w.loading ? `<button onclick='Services.WeatherService.fetchLive(true)' class='mt-4 rounded-xl bg-agro-600 px-4 py-2 text-xs font-bold text-white'>Tentar novamente</button>` : ''}</div>`;
+      return `<div class='space-y-4'>
+        <div class='flex flex-wrap items-start justify-between gap-3'><div><p class='text-xs font-bold text-slate-500 dark:text-slate-400'>${escapeHtml(w.city || '')}</p><p class='mt-1 text-3xl font-extrabold'>${weatherText(w.temp,1,' °C')}</p><p class='text-sm text-slate-600 dark:text-slate-300'>${escapeHtml(condition.label)} · sensação ${weatherText(w.apparent,1,' °C')}</p></div><div class='rounded-xl bg-slate-100 dark:bg-night-900 px-3 py-2 text-right'><p class='text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400'>Horário local</p><p class='text-sm font-extrabold'>${escapeHtml(w.observedAt || '—')}</p></div></div>
+        <div class='grid grid-cols-2 sm:grid-cols-4 gap-2.5'>
+          ${weatherMetricCard('Umidade relativa',w.umid,'%')}${weatherMetricCard('Ponto de orvalho',w.dewPoint,' °C',1)}
+          ${weatherMetricCard('Pressão na superfície',w.pressure,' hPa',0)}${weatherMetricCard('Nebulosidade',w.clouds,'%')}
+          ${weatherMetricCard('Chuva atual',w.rain,' mm',1)}${weatherMetricCard('Precipitação',w.precipitation,' mm',1)}
+          ${weatherMetricCard('Índice UV',w.uv,'',1)}${weatherMetricCard('Chance de chuva hoje',w.rainProbability,'%')}
+        </div>
+        <div class='grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3'>
+          <section class='weather-detail-card'><h4 class='text-sm font-extrabold'>Vento externo</h4><div class='mt-2 flex flex-wrap items-center gap-4'><svg viewBox='0 0 120 120' class='h-28 w-28 shrink-0' role='img' aria-label='Bússola indicando vento de ${escapeHtml(weatherDirectionCardinal(direction))}'><circle cx='60' cy='60' r='52' fill='none' stroke='currentColor' opacity='.18' stroke-width='2'/><circle cx='60' cy='60' r='4' fill='currentColor'/><text x='60' y='15' text-anchor='middle' font-size='10' fill='currentColor'>N</text><text x='105' y='63' text-anchor='middle' font-size='10' fill='currentColor'>L</text><text x='60' y='114' text-anchor='middle' font-size='10' fill='currentColor'>S</text><text x='15' y='63' text-anchor='middle' font-size='10' fill='currentColor'>O</text><g class='weather-compass-needle' transform='rotate(${angle} 60 60)'><path d='M60 23 L70 63 L60 55 L50 63 Z' fill='#ef4444'/><path d='M60 97 L70 57 L60 65 L50 57 Z' fill='#94a3b8'/></g></svg><div class='space-y-1'><p class='text-2xl font-extrabold'>${weatherText(w.vento,1,' km/h')}</p><p class='text-sm font-bold text-slate-600 dark:text-slate-300'>${escapeHtml(weatherDirectionCardinal(direction))} · ${direction === null ? 'direção indisponível' : Math.round(direction) + '°'}</p><p class='text-xs text-slate-500 dark:text-slate-400'>Rajadas ${weatherText(w.windGusts,1,' km/h')}</p></div></div></section>
+          <section class='weather-detail-card flex flex-col justify-center gap-3'><div><p class='text-[10px] font-extrabold uppercase text-slate-500 dark:text-slate-400'>Nascer do sol</p><p class='mt-1 text-xl font-extrabold'>${escapeHtml(weatherClock(w.sunrise))}</p></div><div><p class='text-[10px] font-extrabold uppercase text-slate-500 dark:text-slate-400'>Pôr do sol</p><p class='mt-1 text-xl font-extrabold'>${escapeHtml(weatherClock(w.sunset))}</p></div></section>
+        </div>
+        <section class='rounded-2xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-500/25 dark:bg-amber-500/10'><div class='flex items-center gap-2 text-xs font-extrabold text-amber-900 dark:text-amber-200'><span>⚑</span> Referência externa para a granja · não é telemetria interna</div><ul class='mt-2 space-y-1.5 text-xs text-amber-950 dark:text-amber-100'>${advice.map(item => `<li>• ${escapeHtml(item)}</li>`).join('')}</ul><p class='mt-2 text-[10px] text-amber-800/80 dark:text-amber-200/70'>Use os sensores do galpão e a avaliação local para decisões operacionais.</p></section>
+      </div>`;
+    }
+    function weatherChartBaseOptions(colors) {
+      return { responsive:true, maintainAspectRatio:false, interaction:{intersect:false,mode:'index'}, plugins:{legend:{labels:{color:colors.text,font:{size:10},boxWidth:10}},tooltip:{backgroundColor:colors.tooltipBg,titleColor:colors.tooltipText,bodyColor:colors.tooltipText,borderColor:colors.tooltipBorder,borderWidth:1}}, scales:{x:{ticks:{color:colors.text,maxTicksLimit:8,font:{size:10}},grid:{color:colors.grid}},y:{ticks:{color:colors.text,font:{size:10}},grid:{color:colors.grid}}} };
+    }
+    function initWeatherCharts() {
+      destroyWeatherCharts();
+      if (typeof Chart === 'undefined') return;
+      const h = state.weather.hourly || {}, times = Array.isArray(h.time) ? h.time : [];
+      if (!times.length) return;
+      const currentTime = String(state.weather.observedAt || '').slice(0,16).replace(' ','T');
+      let start = times.indexOf(currentTime);
+      if (start < 0) { start = times.findIndex(value => value >= currentTime); if (start < 0) start = 0; }
+      const end = Math.min(start + 24, times.length);
+      const labels = times.slice(start,end).map(value => String(value).slice(11,16));
+      const slice = key => (Array.isArray(h[key]) ? h[key].slice(start,end).map(toFiniteOrNull) : []);
+      const colors = getChartColors(), base = weatherChartBaseOptions(colors);
+      const temp = document.getElementById('weather-chart-temperature');
+      if (temp) weatherCharts.push(new Chart(temp.getContext('2d'), { type:'line', data:{labels,datasets:[
+        {label:'Temperatura',data:slice('temperature_2m'),borderColor:'#f59e0b',backgroundColor:'rgba(245,158,11,.12)',fill:true,tension:.32,pointRadius:0,borderWidth:2},
+        {label:'Sensação térmica',data:slice('apparent_temperature'),borderColor:'#0ea5e9',backgroundColor:'transparent',fill:false,tension:.32,pointRadius:0,borderWidth:2,borderDash:[5,4]}
+      ]}, options:base }));
+      const precip = document.getElementById('weather-chart-precipitation');
+      if (precip) weatherCharts.push(new Chart(precip.getContext('2d'), { type:'bar', data:{labels,datasets:[
+        {type:'bar',label:'Chance de chuva (%)',data:slice('precipitation_probability'),backgroundColor:'rgba(14,165,233,.48)',borderRadius:4,yAxisID:'y'},
+        {type:'line',label:'Volume (mm)',data:slice('precipitation'),borderColor:'#2563eb',backgroundColor:'transparent',tension:.25,pointRadius:0,borderWidth:2,yAxisID:'y1'}
+      ]}, options:{...base,scales:{...base.scales,y:{...base.scales.y,min:0,max:100,title:{display:true,text:'%',color:colors.text}},y1:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:colors.text},title:{display:true,text:'mm',color:colors.text}}}} }));
+      const humidity = document.getElementById('weather-chart-humidity-wind');
+      if (humidity) weatherCharts.push(new Chart(humidity.getContext('2d'), { type:'line', data:{labels,datasets:[
+        {label:'Umidade (%)',data:slice('relative_humidity_2m'),borderColor:'#10b981',backgroundColor:'rgba(16,185,129,.08)',fill:true,tension:.28,pointRadius:0,borderWidth:2,yAxisID:'y'},
+        {label:'Vento (km/h)',data:slice('wind_speed_10m'),borderColor:'#8b5cf6',backgroundColor:'transparent',fill:false,tension:.28,pointRadius:0,borderWidth:2,yAxisID:'y1'}
+      ]}, options:{...base,scales:{...base.scales,y:{...base.scales.y,min:0,max:100},y1:{position:'right',beginAtZero:true,grid:{display:false},ticks:{color:colors.text}}}} }));
+    }
+    function renderWeather24Tab() {
+      if (!Array.isArray(state.weather.hourly?.time) || !state.weather.hourly.time.length) return `<p class='rounded-xl border border-dashed border-slate-300 p-5 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-300'>A previsão horária ainda não está disponível.</p>`;
+      return `<div class='space-y-3'><p class='text-xs text-slate-500 dark:text-slate-400'>Previsão horária externa para as próximas 24 horas. Os gráficos usam uma escala independente da telemetria do galpão.</p>
+        <section class='weather-detail-card'><h4 class='mb-2 text-sm font-extrabold'>Temperatura e sensação térmica</h4><div class='weather-chart-wrap'><canvas id='weather-chart-temperature' aria-label='Gráfico de temperatura e sensação térmica nas próximas 24 horas'></canvas></div></section>
+        <section class='weather-detail-card'><h4 class='mb-2 text-sm font-extrabold'>Probabilidade e volume de chuva</h4><div class='weather-chart-wrap'><canvas id='weather-chart-precipitation' aria-label='Gráfico de chance e volume de chuva nas próximas 24 horas'></canvas></div></section>
+        <section class='weather-detail-card'><h4 class='mb-2 text-sm font-extrabold'>Umidade e velocidade do vento</h4><div class='weather-chart-wrap'><canvas id='weather-chart-humidity-wind' aria-label='Gráfico de umidade e vento nas próximas 24 horas'></canvas></div></section></div>`;
+    }
+    function renderWeather7Tab() {
+      const d = state.weather.daily || {}, dates = Array.isArray(d.time) ? d.time : [];
+      if (!dates.length) return `<p class='rounded-xl border border-dashed border-slate-300 p-5 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-300'>A previsão diária ainda não está disponível.</p>`;
+      const lows = Array.isArray(d.temperature_2m_min) ? d.temperature_2m_min.map(toFiniteOrNull).filter(v => v !== null) : [];
+      const highs = Array.isArray(d.temperature_2m_max) ? d.temperature_2m_max.map(toFiniteOrNull).filter(v => v !== null) : [];
+      const minAll = lows.length ? Math.min(...lows) : 0, maxAll = highs.length ? Math.max(...highs) : 1, span = Math.max(1,maxAll-minAll);
+      return `<div class='grid grid-cols-1 sm:grid-cols-2 gap-2.5'>${dates.slice(0,7).map((date,i)=>{
+        const low=toFiniteOrNull(d.temperature_2m_min?.[i]),high=toFiniteOrNull(d.temperature_2m_max?.[i]),left=low===null?0:Math.max(0,Math.min(100,(low-minAll)/span*100)),width=low===null||high===null?0:Math.max(2,Math.min(100-left,(high-low)/span*100));
+        const condition=getWeatherCondition(d.weather_code?.[i]);
+        const dayLabel=new Date(String(date)+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'short'});
+        return `<article class='weather-detail-card'><div class='flex items-center justify-between gap-2'><p class='text-xs font-extrabold capitalize'>${escapeHtml(dayLabel)}</p><span class='text-lg' aria-hidden='true'>${condition.emoji}</span></div><p class='mt-1 text-xs text-slate-600 dark:text-slate-300'>${escapeHtml(condition.label)}</p><div class='mt-3 flex items-center gap-2 text-xs font-bold tabular-nums'><span>${weatherText(low,0,'°')}</span><div class='weather-range-track flex-1'><span class='weather-range-bar' style='left:${left}%;width:${width}%'></span></div><span>${weatherText(high,0,'°')}</span></div><div class='mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400'><span>Chuva ${weatherText(d.precipitation_probability_max?.[i],0,'%')}</span><span>Vento máx. ${weatherText(d.wind_speed_10m_max?.[i],0,' km/h')}</span><span>Rajadas ${weatherText(d.wind_gusts_10m_max?.[i],0,' km/h')}</span></div><p class='mt-1 text-[10px] text-slate-500 dark:text-slate-400'>Precipitação ${weatherText(d.precipitation_sum?.[i],1,' mm')} · UV máx. ${weatherText(d.uv_index_max?.[i],1)}</p></article>`;
+      }).join('')}</div>`;
+    }
+    function renderWeatherMapTab() {
+      const mapUrl = buildWeatherWindyUrl(true), fullUrl = buildWeatherWindyUrl(false);
+      if (!mapUrl || !fullUrl) return `<div class='rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-300'>O mapa será habilitado após localizar a cidade e obter as coordenadas meteorológicas.</div>`;
+      return `<div class='space-y-3'><div class='flex flex-wrap items-center justify-between gap-2'><label class='text-xs font-bold' for='weather-map-layer'>Camada do mapa<select id='weather-map-layer' class='ml-2 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-night-900' onchange='setWeatherMapLayer(this.value)'><option value='wind' ${weatherMapLayer==='wind'?'selected':''}>Vento</option><option value='rain' ${weatherMapLayer==='rain'?'selected':''}>Chuva</option><option value='temp' ${weatherMapLayer==='temp'?'selected':''}>Temperatura</option></select></label><a href='${escapeHtml(fullUrl)}' target='_blank' rel='noopener noreferrer' class='rounded-lg bg-agro-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-agro-700'>Abrir mapa completo no Windy ↗</a></div><iframe class='weather-map-frame' src='${escapeHtml(mapUrl)}' title='Mapa meteorológico Windy para ${escapeHtml(state.weather.city)}' loading='lazy' referrerpolicy='strict-origin-when-cross-origin' allowfullscreen></iframe><p class='text-[10px] text-slate-500 dark:text-slate-400'>Mapa externo Windy. A camada é carregada somente ao abrir esta aba.</p></div>`;
+    }
+    function renderWeatherModal() {
+      if (!weatherModalOpen || state.route !== 'dashboard') return;
+      let root = document.getElementById('weather-modal-host');
+      const modalRoot = document.getElementById('modal-root');
+      if (!modalRoot) return;
+      if (!root) { root = document.createElement('div'); root.id = 'weather-modal-host'; modalRoot.appendChild(root); }
+      destroyWeatherCharts();
+      const w = state.weather;
+      const tabs = [['now','Agora'],['24h','Próximas 24h'],['7d','7 dias'],['map','Mapa (Windy)']];
+      let body = weatherModalTab === 'now' ? renderWeatherNowTab() : weatherModalTab === '24h' ? renderWeather24Tab() : weatherModalTab === '7d' ? renderWeather7Tab() : renderWeatherMapTab();
+      root.innerHTML = `<div class='weather-modal-backdrop' role='presentation' onclick='if(event.target===this)closeWeatherModal()'><section class='weather-modal' role='dialog' aria-modal='true' aria-labelledby='weather-modal-title' tabindex='-1'>
+        <header class='flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 dark:border-slate-700 sm:px-5'><div class='min-w-0'><div class='flex flex-wrap items-center gap-2'><span class='rounded-full bg-sky-100 px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-sky-800 dark:bg-sky-400/15 dark:text-sky-200'>Clima externo · Open-Meteo</span><span class='text-[10px] text-slate-500 dark:text-slate-400'>Não é telemetria do galpão</span></div><h2 id='weather-modal-title' class='mt-1 text-lg font-extrabold sm:text-xl'>${escapeHtml(w.city || 'Detalhes do clima')}</h2><p class='mt-0.5 text-[10px] text-slate-500 dark:text-slate-400'>${escapeHtml(w.observedAt || w.source || 'Aguardando consulta')}</p></div><button type='button' onclick='closeWeatherModal()' aria-label='Fechar detalhes do clima' class='shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-lg font-bold leading-none hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-night-800'>×</button></header>
+        <nav class='border-b border-slate-200 px-3 pt-2 dark:border-slate-700' role='tablist' aria-label='Detalhes meteorológicos'>${tabs.map(([id,label])=>`<button type='button' role='tab' aria-selected='${weatherModalTab===id}' class='weather-tab' onclick='setWeatherModalTab(${JSON.stringify(id)})'>${escapeHtml(label)}</button>`).join('')}</nav>
+        <div class='weather-modal-scroll' role='tabpanel'>${body}</div>
+        <footer class='flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400'><span>${w.loading ? 'Atualizando dados externos…' : 'Previsão meteorológica externa'}</span><button type='button' onclick='Services.WeatherService.fetchLive(true)' ${w.loading ? 'disabled' : ''} class='font-extrabold text-agro-700 hover:underline disabled:opacity-50 dark:text-agro-300'>Atualizar dados</button></footer>
+      </section></div>`;
+      if (weatherModalTab === '24h') initWeatherCharts();
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+    }
     function renderDashboard() {
       const today = new Date().toLocaleDateString('pt-BR');
       const todayRecords = state.registros.filter(record => record.data === today);
@@ -1142,10 +1355,7 @@
       return `
         <div class="space-y-5 animate-view">
           <div class="flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-xl sm:text-2xl font-extrabold">Vis&atilde;o geral da granja</h2><p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Resumo dos lan&ccedil;amentos e lotes salvos nesta granja.</p></div><button onclick="setRoute('registro')" class="px-4 py-2.5 rounded-xl bg-agro-600 hover:bg-agro-700 text-white text-sm font-bold">Novo lan&ccedil;amento</button></div>
-          <section class="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-[#0a2d24] p-4 sm:p-5"><div class="flex items-center justify-between gap-3"><h3 class="font-bold text-sm text-emerald-800 dark:text-emerald-300">Clima externo &middot; Open-Meteo</h3>${state.config.cidade ? `<button onclick="Services.WeatherService.fetchLive()" ${weather.loading ? 'disabled' : ''} class="text-xs font-bold text-emerald-800 dark:text-emerald-300">${weather.loading ? 'Consultando...' : 'Atualizar'}</button>` : `<button onclick="setRoute('config')" class="text-xs font-bold text-emerald-800 dark:text-emerald-300">Configurar cidade</button>`}</div>
-            ${Number.isFinite(weather.temp) ? `<p class="mt-2 text-lg font-extrabold">${weather.temp} &deg;C &middot; ${weather.umid}% de umidade &middot; vento ${weather.vento} km/h</p><p class="mt-1 text-xs text-slate-600 dark:text-slate-300">${escapeHtml(weather.city)}${weather.observedAt ? ' &middot; observado em ' + escapeHtml(weather.observedAt) : ''}</p>` : `<p class="mt-2 text-sm text-slate-600 dark:text-slate-300">${escapeHtml(weather.city ? weather.source : 'Informe a cidade nas configuracoes para consultar o clima.')}</p>`}
-            <a class="mt-2 inline-block text-xs underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Fonte: Open-Meteo</a>
-          </section>
+          ${renderWeatherWidget(weather)}
           ${renderTelemetryPanel()}
           <section><h3 class="mb-3 text-sm font-bold">Registros de hoje</h3><div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800"><p class="text-[11px] font-bold uppercase text-slate-400">Lancamentos</p><p class="text-2xl font-extrabold mt-1">${todayRecords.length}</p></div>
