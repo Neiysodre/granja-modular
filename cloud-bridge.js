@@ -374,14 +374,20 @@ const SensorBridge = {
     const metrics = normalizeMetricList(allowedMetrics, isAdmin ? ALL_METRICS : STARTER_METRICS);
     const latest = {};
     const unsubscribers = metrics.map((metricKey) => onSnapshot(
-      farmDoc(farmId, 'sensor_latest', metricKey),
+      query(
+        collection(db, 'farms', farmId, 'sensor_latest'),
+        where('metricKey', '==', metricKey)
+      ),
       (snapshot) => {
-        if (snapshot.exists()) latest[metricKey] = { id: snapshot.id, ...snapshot.data() };
-        else delete latest[metricKey];
+        snapshot.docChanges().forEach((change) => {
+          const reading = { id: change.doc.id, ...change.doc.data() };
+          const key = String(reading.deviceUid || 'sem-device') + ':' + metricKey;
+          if (change.type === 'removed') delete latest[key];
+          else latest[key] = reading;
+        });
         onData({ ...latest });
       },
       (error) => {
-        delete latest[metricKey];
         if (typeof onError === 'function') onError(error, metricKey);
         // Revogação de permissão não deve derrubar as assinaturas restantes.
       }
