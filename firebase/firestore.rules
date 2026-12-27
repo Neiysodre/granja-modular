@@ -235,15 +235,18 @@ service cloud.firestore {
           || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
       }
 
-      // O ID inclui o UID do ESP32 para que várias placas não sobrescrevam
-      // a mesma métrica. A autorização usa metricKey do documento, não o ID.
-      match /sensor_latest/{readingId} {
-        allow read: if canReadMetric(farmId, resource.data.metricKey);
-        allow create, update: if deviceCanWriteMetric(
-          farmId,
-          request.resource.data.metricKey
-        );
-        allow delete: if isAdmin();
+      // A métrica faz parte do caminho; cada placa tem seu documento filho.
+      // Isso permite ao Firestore provar o filtro por métrica nas Security Rules.
+      match /sensor_latest/{metricKey} {
+        allow read: if canReadMetric(farmId, metricKey);
+        allow create, update, delete: if false;
+
+        match /devices/{deviceUid} {
+          allow read: if canReadMetric(farmId, metricKey);
+          allow create, update: if deviceUid == request.auth.uid
+            && deviceCanWriteMetric(farmId, metricKey);
+          allow delete: if isAdmin();
+        }
       }
       match /sensor_history/{readingId} {
         allow read: if isAdmin()
