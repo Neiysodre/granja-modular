@@ -877,6 +877,11 @@ const AdminBridge = {
     return listCollection(['farms']);
   },
 
+  async listFarmMembers(farmId) {
+    assertCloudReady();
+    return listCollection(['farms', assertFarmId(farmId), 'members']);
+  },
+
   async listAllDevices() {
     assertCloudReady();
     const result = await listCollection(['devices']);
@@ -1014,6 +1019,76 @@ const AdminBridge = {
   }
 };
 
+const RelayBridge = {
+  async add(farmId, data = {}) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const ref = await addDoc(collection(db, 'farms', assertFarmId(farmId), 'relays'), {
+      name: safeText(data.name, 'Relé'),
+      desc: safeText(data.desc),
+      desiredOn: false,
+      actualOn: false,
+      mode: 'manual',
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    return { id: ref.id, name: safeText(data.name, 'Relé'), desiredOn: false, actualOn: false };
+  },
+
+  async remove(farmId, relayId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'relays', safeText(relayId)));
+    return true;
+  }
+};
+
+const TraceBridge = {
+  async publish(farmId, flock, options = {}) {
+    assertCloudReady();
+    assertFarmId(farmId);
+    if (!flock || !flock.id) throw new Error('Lote inválido para publicação.');
+    const code = safeText(options.code || flock.traceCode)
+      || Array.from(crypto.getRandomValues(new Uint8Array(12)))
+        .map((value) => value.toString(16).padStart(2, '0')).join('');
+    if (!/^[A-Za-z0-9_-]{12,64}$/.test(code)) {
+      throw new Error('Código público de rastreabilidade inválido.');
+    }
+    const publicData = {
+      code,
+      farmId,
+      farmName: safeText(options.farmName, 'Granja participante'),
+      flockName: safeText(flock.nome, 'Lote sem nome'),
+      profile: safeText(flock.perfil),
+      lineage: safeText(flock.linhagem),
+      startDate: safeText(flock.entrada),
+      endDate: safeText(flock.closedAt || options.endDate),
+      initialBirds: Number.isFinite(Number(flock.avesIniciais)) ? Number(flock.avesIniciais) : null,
+      currentBirds: Number.isFinite(Number(flock.avesAtuais)) ? Number(flock.avesAtuais) : null,
+      status: safeText(flock.status, 'informado pelo produtor'),
+      publicNotes: safeText(options.publicNotes).slice(0, 500),
+      published: true,
+      updatedAt: serverTimestamp()
+    };
+    if (!publicData.startDate) throw new Error('O lote precisa ter data de entrada.');
+    await setDoc(doc(db, 'public_trace', code), {
+      ...publicData,
+      createdAt: serverTimestamp()
+    }, { merge: true });
+    return code;
+  },
+
+  async get(code) {
+    assertCloudReady();
+    const safeCode = safeText(code);
+    if (!/^[A-Za-z0-9_-]{12,64}$/.test(safeCode)) throw new Error('Código de rastreabilidade inválido.');
+    const snapshot = await getDoc(doc(db, 'public_trace', safeCode));
+    const data = snapshotObject(snapshot);
+    if (!data || data.published !== true) throw new Error('Registro público não encontrado ou indisponível.');
+    return data;
+  }
+};
+
 const PrivacyBridge = {
   async exportFarmData(farmId, context = activeContext) {
     assertCloudReady();
@@ -1073,6 +1148,8 @@ const GranjaCloud = Object.freeze({
   FlocksBridge,
   SettingsBridge,
   SanitaryBridge,
+  RelayBridge,
+  TraceBridge,
   AdminBridge,
   PrivacyBridge,
   LocationBridge,
