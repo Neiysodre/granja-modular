@@ -393,14 +393,11 @@ const SensorBridge = {
     const metrics = normalizeMetricList(allowedMetrics, isAdmin ? ALL_METRICS : STARTER_METRICS);
     const latest = {};
     const unsubscribers = metrics.map((metricKey) => onSnapshot(
-      query(
-        collection(db, 'farms', farmId, 'sensor_latest'),
-        where('metricKey', '==', metricKey)
-      ),
+      collection(db, 'farms', farmId, 'sensor_latest', metricKey, 'devices'),
       (snapshot) => {
         snapshot.docChanges().forEach((change) => {
           const reading = { id: change.doc.id, ...change.doc.data() };
-          const key = String(reading.deviceUid || 'sem-device') + ':' + metricKey;
+          const key = String(reading.deviceUid || change.doc.id) + ':' + metricKey;
           if (change.type === 'removed') delete latest[key];
           else latest[key] = reading;
         });
