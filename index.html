@@ -1123,7 +1123,7 @@
         Services.NotificationService.toast(
           cleanupError
             ? 'Lancamento removido, mas nao foi possivel apagar todos os anexos: ' + cleanupError.message
-            : 'Lancamento e anexos removidos da granja.',
+            : 'Lancamento removido. Arquivos do Cloudinary permanecem armazenados.',
           cleanupError ? 'warning' : 'info'
         );
         renderApp();
@@ -1165,11 +1165,14 @@
         Services.NotificationService.toast('Anexos privados enviados e vinculados ao lancamento.', 'success');
       } catch (error) {
         let message = 'Nao foi possivel enviar os anexos: ' + error.message;
-        if (uploaded.length) {
+        const legacyPaths = uploaded
+          .filter(item => item && typeof item.path === 'string' && item.path.startsWith(`${state.farmId}/`))
+          .map(item => item.path);
+        if (legacyPaths.length) {
           try {
-            await Services.AttachmentService.remove(uploaded.map(item => item.path));
+            await Services.AttachmentService.remove(legacyPaths);
           } catch (cleanupError) {
-            message += ' A limpeza dos arquivos parciais tambem falhou: ' + cleanupError.message;
+            message += ' A limpeza dos anexos legados tambem falhou: ' + cleanupError.message;
           }
         }
         Services.NotificationService.toast(message, 'error');
