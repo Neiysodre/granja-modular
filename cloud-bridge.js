@@ -961,16 +961,26 @@ const AdminBridge = {
     canControlRelays
   }) {
     assertCloudReady();
+    const auditDetails = {};
     const updates = { updatedAt: serverTimestamp() };
-    if (Array.isArray(allowedMetrics)) updates.allowedMetrics = normalizeMetricList(allowedMetrics);
-    if (typeof canViewFinancials === 'boolean') updates.canViewFinancials = canViewFinancials;
-    if (typeof canControlRelays === 'boolean') updates.canControlRelays = canControlRelays;
+    if (Array.isArray(allowedMetrics)) {
+      updates.allowedMetrics = normalizeMetricList(allowedMetrics);
+      auditDetails.allowedMetrics = updates.allowedMetrics;
+    }
+    if (typeof canViewFinancials === 'boolean') {
+      updates.canViewFinancials = canViewFinancials;
+      auditDetails.canViewFinancials = canViewFinancials;
+    }
+    if (typeof canControlRelays === 'boolean) {
+      updates.canControlRelays = canControlRelays;
+      auditDetails.canControlRelays = canControlRelays;
+    }
     await updateDoc(farmDoc(farmId, 'members', safeText(userUid)), updates);
     await this.logAuditAction({
       action: 'set_user_permissions',
       targetType: 'member',
       targetId: safeText(userUid),
-      details: updates
+      details: auditDetails
     });
     return true;
   },
