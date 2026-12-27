@@ -1,0 +1,19 @@
+name = "granja-modular-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "SEU_PROJETO_FIREBASE"
+ALLOWED_ORIGINS = "https://neiysodre.github.io"
+ALLOW_LOCALHOST = "false"
+OFFLINE_TIMEOUT_MIN = "5"
+ALERT_COOLDOWN_MIN = "30"
+WA_GRAPH_VERSION = "v26.0"
+WA_MODE = "template"
+WA_TEMPLATE_NAME = "hello_world"
+WA_TEMPLATE_LANG = "en_US"
+WA_TEMPLATE_WITH_PARAMS = "false"
+
+[triggers]
+crons = ["*/5 * * * *"]

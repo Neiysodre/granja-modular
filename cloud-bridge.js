@@ -1,0 +1,1222 @@
+// Granja Modular - Ponte Firebase (Firebase Web SDK 11.1.0)
+// Carregue este arquivo como módulo ES depois de firebase-config.js.
+// A configuração ausente ou incompleta mantém o app em Modo Demo: nenhuma escrita falsa é feita.
+
+import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
+  signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup,
+  sendPasswordResetEmail, verifyPasswordResetCode, confirmPasswordReset, signOut, updateProfile
+} from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
+import {
+  getFirestore, doc, collection, collectionGroup, getDoc, getDocs,
+  setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit,
+  onSnapshot, writeBatch, serverTimestamp, Timestamp
+} from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
+
+const SDK_VERSION = '11.1.0';
+const CFG = window.GRANJA_CLOUD_CONFIG || {};
+const FIREBASE_CFG = CFG.firebase || {};
+const STARTER_METRICS = Object.freeze([
+  'temperature_c', 'humidity_pct', 'pressure_hpa',
+  'water_level_pct', 'ac_ok', 'battery_pct'
+]);
+const ADVANCED_METRICS = Object.freeze([
+  'temp_fundo_c', 'temp_agua_c', 'amonia_ppm',
+  'co2_ppm', 'umid_cama_pct', 'vazao_lh'
+]);
+const ALL_METRICS = Object.freeze([...STARTER_METRICS, ...ADVANCED_METRICS]);
+const FARM_SUBCOLLECTIONS = Object.freeze([
+  'members', 'settings', 'flocks', 'records', 'relays',
+  'sensor_latest', 'sensor_history', 'sanitary', 'closed_flocks',
+  'closed_flock_finance', 'limits', 'telemetry'
+]);
+
+function looksConfigured(value) {
+  return typeof value === 'string'
+    && value.trim().length > 0
+    && !/PREENCHER|SEU_PROJETO|SEU_SUBDOMINIO|YOUR_|CHANGE_ME/i.test(value);
+}
+
+const FIREBASE_READY = [
+  FIREBASE_CFG.apiKey,
+  FIREBASE_CFG.authDomain,
+  FIREBASE_CFG.projectId,
+  FIREBASE_CFG.appId
+].every(looksConfigured);
+
+let app = null;
+let auth = null;
+let db = null;
+let activeContext = null;
+let pendingWorkspaceMetadata = null;
+
+if (FIREBASE_READY) {
+  app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CFG);
+  auth = getAuth(app);
+  db = getFirestore(app);
+}
+
+function assertCloudReady() {
+  if (!FIREBASE_READY || !auth || !db) {
+    throw new Error(
+      'Modo Demo: Firebase ainda não foi configurado. Copie firebase-config.example.js para firebase-config.js e preencha a configuração pública do Firebase Web.'
+    );
+  }
+}
+
+function assertFarmId(farmId) {
+  const value = String(farmId || '').trim();
+  if (!value || value.length > 128 || /[/.#\[\]]/.test(value)) {
+    throw new Error('Identificador de granja inválido.');
+  }
+  return value;
+}
+
+function farmDoc(farmId, ...segments) {
+  return doc(db, 'farms', assertFarmId(farmId), ...segments);
+}
+
+function snapshotObject(snapshot) {
+  if (!snapshot || !snapshot.exists()) return null;
+  return { id: snapshot.id, ...snapshot.data() };
+}
+
+function docsArray(snapshot) {
+  return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+}
+
+function timestampToMillis(value) {
+  if (!value) return 0;
+  if (value instanceof Timestamp) return value.toMillis();
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function safeText(value, fallback = '') {
+  return String(value ?? fallback).trim();
+}
+
+function normalizeMetricList(metrics, fallback = STARTER_METRICS) {
+  const source = Array.isArray(metrics) ? metrics : fallback;
+  return [...new Set(source.map((item) => String(item)).filter((item) => ALL_METRICS.includes(item)))];
+}
+
+function workerEndpoint(path) {
+  const base = safeText(CFG.workerUrl).replace(/\/+$/, '');
+  if (!/^https:\/\//i.test(base)) {
+    throw new Error('URL HTTPS do Cloudflare Worker não configurada em firebase-config.js.');
+  }
+  return base + path;
+}
+
+async function workerPost(path, payload) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login antes de chamar o serviço seguro.');
+  const idToken = await user.getIdToken();
+  const response = await fetch(workerEndpoint(path), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + idToken,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result.error || 'O Worker recusou a solicitação (HTTP ' + response.status + ').');
+  }
+  return result;
+}
+
+async function getFarmMember(farmId, uid) {
+  const memberSnapshot = await getDoc(farmDoc(farmId, 'members', uid));
+  return snapshotObject(memberSnapshot);
+}
+
+async function lookupMembershipByUid(uid) {
+  const membershipQuery = query(
+    collectionGroup(db, 'members'),
+    where('uid', '==', uid),
+    limit(10)
+  );
+  const result = await getDocs(membershipQuery);
+  if (!result.empty) {
+    const found = result.docs.find((item) => item.ref.parent.parent);
+    if (found) {
+      return {
+        farmId: found.ref.parent.parent.id,
+        member: { id: found.id, ...found.data() }
+      };
+    }
+  }
+  return null;
+}
+
+async function ensureUserWorkspaceInternal(user, metadata = {}) {
+  assertCloudReady();
+  if (!user || !user.uid) throw new Error('Usuário Firebase inválido.');
+
+  const userRef = doc(db, 'users', user.uid);
+  const userSnapshot = await getDoc(userRef);
+  const userProfile = userSnapshot.exists() ? userSnapshot.data() : {};
+  let farmId = safeText(userProfile.farmId);
+  let member = null;
+
+  if (farmId) {
+    member = await getFarmMember(farmId, user.uid);
+  }
+
+  if (!member) {
+    const membership = await lookupMembershipByUid(user.uid);
+    if (membership) {
+      farmId = membership.farmId;
+      member = membership.member;
+    }
+  }
+
+  if (!member && farmId) {
+    const farmRef = doc(db, 'farms', farmId);
+    const existingFarm = await getDoc(farmRef);
+    if (existingFarm.exists() && existingFarm.data().ownerId === user.uid) {
+      const memberRef = farmDoc(farmId, 'members', user.uid);
+      const memberData = {
+        uid: user.uid,
+        role: 'owner',
+        canViewFinancials: true,
+        canControlRelays: true,
+        allowedMetrics: [...STARTER_METRICS],
+        createdAt: serverTimestamp()
+      };
+      await setDoc(memberRef, memberData);
+      member = { id: user.uid, ...memberData };
+    } else {
+      throw new Error(
+        'O perfil do usuário aponta para uma granja sem associação válida. Corrija a associação no Firebase Console antes de criar outra granja.'
+      );
+    }
+  }
+
+  if (!member) {
+    farmId = doc(collection(db, 'farms')).id;
+    const farmName = safeText(metadata.farm_name || user.displayName, 'Minha granja');
+    const city = safeText(metadata.city, 'São Luís - MA');
+    const farmRef = doc(db, 'farms', farmId);
+    const memberRef = farmDoc(farmId, 'members', user.uid);
+    const settingsRef = farmDoc(farmId, 'settings', 'general');
+    const batch = writeBatch(db);
+
+    batch.set(farmRef, {
+      name: farmName,
+      city: city,
+      ownerId: user.uid,
+      plan: 'beta',
+      active: true,
+      farmAllowedMetrics: [...STARTER_METRICS],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    batch.set(memberRef, {
+      uid: user.uid,
+      role: 'owner',
+      canViewFinancials: true,
+      canControlRelays: true,
+      allowedMetrics: [...STARTER_METRICS],
+      createdAt: serverTimestamp()
+    });
+
+    batch.set(settingsRef, {
+      granjaNome: farmName,
+      cidade: city,
+      perfil: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    if (!userSnapshot.exists()) {
+      batch.set(userRef, {
+        uid: user.uid,
+        name: safeText(user.displayName || metadata.name, user.email || 'Produtor'),
+        email: safeText(user.email),
+        farmId: farmId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    await batch.commit();
+    member = {
+      id: user.uid,
+      uid: user.uid,
+      role: 'owner',
+      canViewFinancials: true,
+      canControlRelays: true,
+      allowedMetrics: [...STARTER_METRICS]
+    };
+  } else if (!userSnapshot.exists()) {
+    await setDoc(userRef, {
+      uid: user.uid,
+      name: safeText(user.displayName || metadata.name, user.email || 'Produtor'),
+      email: safeText(user.email),
+      farmId: farmId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  const [farmSnapshot, adminSnapshot] = await Promise.all([
+    getDoc(doc(db, 'farms', farmId)),
+    getDoc(doc(db, 'platform_admins', user.uid))
+  ]);
+
+  if (!farmSnapshot.exists()) {
+    throw new Error('A granja vinculada ao usuário não existe no Firestore.');
+  }
+
+  const farm = snapshotObject(farmSnapshot);
+  const isAdmin = adminSnapshot.exists() && adminSnapshot.data().active === true;
+  activeContext = { user, farmId, isAdmin, member, farm };
+  return activeContext;
+}
+
+// Impede dois bootstraps concorrentes quando signUp e onAuthStateChanged
+// notificam a mesma sessão quase ao mesmo tempo.
+const workspaceTasks = new Map();
+
+function ensureUserWorkspace(user, metadata = {}) {
+  assertCloudReady();
+  if (!user || !user.uid) {
+    return Promise.reject(new Error('Usuário Firebase inválido.'));
+  }
+
+  const existing = workspaceTasks.get(user.uid);
+  if (existing) return existing;
+
+  const task = ensureUserWorkspaceInternal(user, metadata)
+    .finally(() => workspaceTasks.delete(user.uid));
+  workspaceTasks.set(user.uid, task);
+  return task;
+}
+
+function requireCurrentUser() {
+  assertCloudReady();
+  if (!auth.currentUser) throw new Error('Nenhum usuário autenticado.');
+  return auth.currentUser;
+}
+
+const AuthBridge = {
+  onChange(callback, onError = null) {
+    assertCloudReady();
+    if (typeof callback !== 'function') throw new TypeError('onChange precisa receber uma função.');
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        activeContext = null;
+        callback(null);
+        return;
+      }
+      try {
+        const context = await ensureUserWorkspace(user, pendingWorkspaceMetadata || {});
+        callback(context);
+      } catch (error) {
+        activeContext = null;
+        if (typeof onError === 'function') onError(error);
+        else callback({ user, farmId: null, isAdmin: false, member: null, farm: null, error });
+      }
+    });
+  },
+
+  async signUp({ name, email, password, farmName, city, termsAccepted = false }) {
+    assertCloudReady();
+    if (!safeText(email) || !password || String(password).length < 8) {
+      throw new Error('Informe um e-mail válido e uma senha com pelo menos 8 caracteres.');
+    }
+    if (termsAccepted !== true) {
+      throw new Error('É necessário aceitar os Termos de Uso e a Política de Privacidade/LGPD.');
+    }
+    const metadata = {
+      name: safeText(name),
+      farm_name: safeText(farmName, 'Minha granja'),
+      city: safeText(city, 'São Luís - MA')
+    };
+    pendingWorkspaceMetadata = metadata;
+    try {
+      const credentials = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name) {
+        await updateProfile(credentials.user, { displayName: safeText(name) });
+      }
+      const context = await ensureUserWorkspace(credentials.user, metadata);
+      await setDoc(doc(db, 'users', credentials.user.uid), {
+        termsAccepted: true,
+        termsVersion: '2026-12-27',
+        termsAcceptedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      return context;
+    } finally {
+      pendingWorkspaceMetadata = null;
+    }
+  },
+
+  async ensureUserWorkspace(user = auth && auth.currentUser, metadata = {}) {
+    assertCloudReady();
+    if (!user) throw new Error('Nenhum usuário autenticado para preparar o workspace.');
+    return ensureUserWorkspace(user, metadata);
+  },
+
+  async signIn(email, password) {
+    assertCloudReady();
+    const credentials = await signInWithEmailAndPassword(auth, safeText(email), password);
+    return ensureUserWorkspace(credentials.user);
+  },
+
+  async signInGoogle() {
+    assertCloudReady();
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const credentials = await signInWithPopup(auth, provider);
+    return ensureUserWorkspace(credentials.user);
+  },
+
+  async resetPassword(email) {
+    assertCloudReady();
+    await sendPasswordResetEmail(auth, safeText(email), {
+      url: window.location.href.split('#')[0],
+      handleCodeInApp: false
+    });
+    return true;
+  },
+
+  async verifyPasswordResetCode(code) {
+    assertCloudReady();
+    return verifyPasswordResetCode(auth, safeText(code));
+  },
+
+  async completePasswordReset(code, newPassword) {
+    assertCloudReady();
+    if (String(newPassword || '').length < 8) {
+      throw new Error('A nova senha deve ter pelo menos 8 caracteres.');
+    }
+    await confirmPasswordReset(auth, safeText(code), String(newPassword));
+    return true;
+  },
+
+  async signOut() {
+    assertCloudReady();
+    await signOut(auth);
+    activeContext = null;
+    return true;
+  },
+
+  async getIdToken(forceRefresh = false) {
+    return requireCurrentUser().getIdToken(Boolean(forceRefresh));
+  },
+
+  currentUser() {
+    return auth ? auth.currentUser : null;
+  },
+
+  currentContext() {
+    return activeContext;
+  }
+};
+
+const SensorBridge = {
+  subscribeLatest(farmId, allowedMetrics, isAdmin, onData, onError = null) {
+    assertCloudReady();
+    assertFarmId(farmId);
+    const metrics = normalizeMetricList(allowedMetrics, isAdmin ? ALL_METRICS : STARTER_METRICS);
+    const latest = {};
+    const unsubscribers = metrics.map((metricKey) => onSnapshot(
+      collection(db, 'farms', farmId, 'sensor_latest', metricKey, 'devices'),
+      (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          const reading = { id: change.doc.id, ...change.doc.data() };
+          const key = String(reading.deviceUid || change.doc.id) + ':' + metricKey;
+          if (change.type === 'removed') delete latest[key];
+          else latest[key] = reading;
+        });
+        onData({ ...latest });
+      },
+      (error) => {
+        if (typeof onError === 'function') onError(error, metricKey);
+        // Revogação de permissão não deve derrubar as assinaturas restantes.
+      }
+    ));
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  },
+
+  async fetchHistory(farmId, allowedMetrics, isAdmin, maxItemsPerMetric = 100) {
+    assertCloudReady();
+    assertFarmId(farmId);
+    const metrics = normalizeMetricList(allowedMetrics, isAdmin ? ALL_METRICS : STARTER_METRICS);
+    const perMetricLimit = Math.min(1000, Math.max(1, Number(maxItemsPerMetric) || 100));
+    const tasks = metrics.map((metricKey) => getDocs(query(
+      collection(db, 'farms', farmId, 'sensor_history'),
+      where('metricKey', '==', metricKey),
+      orderBy('createdAt', 'desc'),
+      limit(perMetricLimit)
+    )).then((snapshot) => docsArray(snapshot)));
+
+    const settled = await Promise.allSettled(tasks);
+    const merged = [];
+    settled.forEach((result) => {
+      if (result.status === 'fulfilled') merged.push(...result.value);
+    });
+    merged.sort((a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt));
+    return merged;
+  },
+
+  subscribeDevice(deviceUid, onData, onError = null) {
+    assertCloudReady();
+    const ref = doc(db, 'devices', safeText(deviceUid));
+    return onSnapshot(ref, (snapshot) => {
+      onData(snapshotObject(snapshot));
+    }, (error) => {
+      if (typeof onError === 'function') onError(error);
+    });
+  },
+
+  async listFarmDevices(farmId) {
+    assertCloudReady();
+    const result = await getDocs(query(
+      collection(db, 'devices'),
+      where('farmId', '==', assertFarmId(farmId))
+    ));
+    return docsArray(result).map((device) => ({
+      ...device,
+      online: timestampToMillis(device.lastSeenAt) > 0
+        && Date.now() - timestampToMillis(device.lastSeenAt) <= 5 * 60 * 1000
+    }));
+  },
+
+  subscribeRelays(farmId, onData, onError = null) {
+    assertCloudReady();
+    const ref = collection(db, 'farms', assertFarmId(farmId), 'relays');
+    return onSnapshot(ref, (snapshot) => onData(docsArray(snapshot)), (error) => {
+      if (typeof onError === 'function') onError(error);
+    });
+  },
+
+  async setRelayState(farmId, relayId, desiredOn, uid) {
+    assertCloudReady();
+    if (CFG.relayTransport === 'emqx') {
+      if (window.GranjaEmqx && typeof window.GranjaEmqx.setRelayState === 'function') {
+        return window.GranjaEmqx.setRelayState({ farmId, relayId, desiredOn, uid });
+      }
+      throw new Error('Transporte EMQX está selecionado, mas o adaptador EMQX da Fase 2 ainda não foi configurado. Nenhum comando foi enviado.');
+    }
+    await updateDoc(farmDoc(farmId, 'relays', safeText(relayId)), {
+      desiredOn: Boolean(desiredOn),
+      mode: 'manual',
+      updatedAt: serverTimestamp(),
+      updatedBy: safeText(uid || requireCurrentUser().uid)
+    });
+    return true;
+  }
+};
+
+const RecordsBridge = {
+  async list(farmId, canViewFinancials, isAdmin) {
+    assertCloudReady();
+    const base = collection(db, 'farms', assertFarmId(farmId), 'records');
+    const constraints = [];
+    if (!isAdmin && canViewFinancials !== true) constraints.push(where('tipo', '==', 'manejo'));
+    constraints.push(orderBy('createdAt', 'desc'));
+    const result = await getDocs(query(base, ...constraints));
+    return docsArray(result);
+  },
+
+  async add(farmId, data) {
+    assertCloudReady();
+    if (!data || !safeText(data.tipo)) throw new Error('Registro precisa informar o tipo.');
+    const user = requireCurrentUser();
+    const record = {
+      ...data,
+      farmId: assertFarmId(farmId),
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    const ref = await addDoc(collection(db, 'farms', farmId, 'records'), record);
+    return { id: ref.id, ...data, createdAt: new Date().toISOString() };
+  },
+
+  async update(farmId, recordId, data) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    await updateDoc(farmDoc(farmId, 'records', safeText(recordId)), {
+      ...data,
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp()
+    });
+    return true;
+  },
+
+  async remove(farmId, recordId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'records', safeText(recordId)));
+    return true;
+  }
+};
+
+const FlocksBridge = {
+  async list(farmId) {
+    assertCloudReady();
+    const result = await getDocs(query(
+      collection(db, 'farms', assertFarmId(farmId), 'flocks'),
+      orderBy('createdAt', 'desc')
+    ));
+    return docsArray(result);
+  },
+
+  async add(farmId, data) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const ref = await addDoc(collection(db, 'farms', assertFarmId(farmId), 'flocks'), {
+      ...data,
+      farmId,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      status: data.status || 'active'
+    });
+    return { id: ref.id, ...data };
+  },
+
+  async update(farmId, flockId, data) {
+    assertCloudReady();
+    await updateDoc(farmDoc(farmId, 'flocks', safeText(flockId)), {
+      ...data,
+      updatedAt: serverTimestamp()
+    });
+    return true;
+  },
+
+  async remove(farmId, flockId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'flocks', safeText(flockId)));
+    return true;
+  },
+
+  async close(farmId, flockId, summary = {}) {
+    assertCloudReady();
+    const sourceRef = farmDoc(farmId, 'flocks', safeText(flockId));
+    const source = await getDoc(sourceRef);
+    if (!source.exists()) throw new Error('Lote não encontrado.');
+    const data = source.data();
+    const closedRef = farmDoc(farmId, 'closed_flocks', safeText(flockId));
+    const financeRef = farmDoc(farmId, 'closed_flock_finance', safeText(flockId));
+    const canStoreFinancialSummary = activeContext?.isAdmin === true
+      || activeContext?.member?.role === 'owner'
+      || activeContext?.member?.canViewFinancials === true;
+    const { sales, expenses, realizedBalance, ...operationalSummary } = summary || {};
+    const batch = writeBatch(db);
+    batch.set(closedRef, {
+      ...data,
+      ...operationalSummary,
+      originalId: flockId,
+      status: 'closed',
+      closedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    if (canStoreFinancialSummary) {
+      batch.set(financeRef, {
+        flockId: safeText(flockId),
+        sales: Number(sales || 0),
+        expenses: Number(expenses || 0),
+        realizedBalance: Number(realizedBalance || 0),
+        updatedAt: serverTimestamp(),
+        updatedBy: requireCurrentUser().uid
+      }, { merge: true });
+    } else {
+      batch.delete(financeRef);
+    }
+    batch.delete(sourceRef);
+    await batch.commit();
+    return true;
+  },
+
+  async removeClosed(farmId, flockId) {
+    assertCloudReady();
+    const batch = writeBatch(db);
+    batch.delete(farmDoc(farmId, 'closed_flocks', safeText(flockId)));
+    batch.delete(farmDoc(farmId, 'closed_flock_finance', safeText(flockId)));
+    await batch.commit();
+    return true;
+  },
+
+  async listClosed(farmId, includeFinancials = null) {
+    assertCloudReady();
+    const safeFarmId = assertFarmId(farmId);
+    const result = await getDocs(query(
+      collection(db, 'farms', safeFarmId, 'closed_flocks'),
+      orderBy('closedAt', 'desc')
+    ));
+    const flocks = docsArray(result);
+    const mayReadFinancials = includeFinancials === true
+      || (includeFinancials === null && (
+        activeContext?.isAdmin === true
+        || activeContext?.member?.role === 'owner'
+        || activeContext?.member?.canViewFinancials === true
+      ));
+    if (!mayReadFinancials || !flocks.length) return flocks;
+    const settled = await Promise.all(flocks.map(async (flock) => {
+      const finance = await getDoc(farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)));
+      return { flock, finance: snapshotObject(finance) || {} };
+    }));
+    return settled.map(({ flock, finance }) => ({ ...flock, ...finance }));
+  }
+};
+
+const SettingsBridge = {
+  async get(farmId) {
+    assertCloudReady();
+    const [generalSnapshot, limitsSnapshot, farmSnapshot] = await Promise.all([
+      getDoc(farmDoc(farmId, 'settings', 'general')),
+      getDoc(farmDoc(farmId, 'limits', 'current')),
+      getDoc(doc(db, 'farms', farmId))
+    ]);
+    return {
+      general: snapshotObject(generalSnapshot) || {},
+      limits: snapshotObject(limitsSnapshot) || {},
+      farm: snapshotObject(farmSnapshot) || {}
+    };
+  },
+
+  async save(farmId, data) {
+    assertCloudReady();
+    const general = { ...data, updatedAt: serverTimestamp() };
+    await setDoc(farmDoc(farmId, 'settings', 'general'), general, { merge: true });
+    const farmUpdates = {};
+    if (Object.prototype.hasOwnProperty.call(data, 'granjaNome')) farmUpdates.name = safeText(data.granjaNome);
+    if (Object.prototype.hasOwnProperty.call(data, 'cidade')) farmUpdates.city = safeText(data.cidade);
+    if (Object.keys(farmUpdates).length) {
+      farmUpdates.updatedAt = serverTimestamp();
+      await updateDoc(doc(db, 'farms', farmId), farmUpdates);
+    }
+    return true;
+  },
+
+  async saveLimits(farmId, limits) {
+    assertCloudReady();
+    await setDoc(farmDoc(farmId, 'limits', 'current'), {
+      ...limits,
+      updatedAt: serverTimestamp(),
+      updatedBy: requireCurrentUser().uid
+    }, { merge: true });
+    return true;
+  },
+
+  async getLimits(farmId) {
+    assertCloudReady();
+    const snapshot = await getDoc(farmDoc(farmId, 'limits', 'current'));
+    return snapshotObject(snapshot) || {};
+  }
+};
+
+const SanitaryBridge = {
+  async list(farmId) {
+    assertCloudReady();
+    const result = await getDocs(query(
+      collection(db, 'farms', assertFarmId(farmId), 'sanitary'),
+      orderBy('date', 'asc')
+    ));
+    return docsArray(result);
+  },
+
+  async add(farmId, data) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const ref = await addDoc(collection(db, 'farms', assertFarmId(farmId), 'sanitary'), {
+      ...data,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    return { id: ref.id, ...data };
+  },
+
+  async update(farmId, itemId, data) {
+    assertCloudReady();
+    await updateDoc(farmDoc(farmId, 'sanitary', safeText(itemId)), {
+      ...data,
+      updatedAt: serverTimestamp()
+    });
+    return true;
+  },
+
+  async remove(farmId, itemId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'sanitary', safeText(itemId)));
+    return true;
+  }
+};
+
+function readAsImageBitmap(file) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(file);
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('O navegador não conseguiu abrir esta imagem para compressão.'));
+    };
+    image.src = objectUrl;
+  });
+}
+
+async function compressImageToJpeg(file) {
+  const bitmap = await readAsImageBitmap(file);
+  const width = bitmap.width || bitmap.naturalWidth;
+  const height = bitmap.height || bitmap.naturalHeight;
+  const scale = Math.min(1, 1280 / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('Não foi possível preparar a imagem no navegador.');
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  if (typeof bitmap.close === 'function') bitmap.close();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+  if (!blob) throw new Error('Falha ao comprimir a imagem para JPEG.');
+  return new File([blob], (file.name.replace(/\.[^.]+$/, '') || 'comprovante') + '.jpg', {
+    type: 'image/jpeg',
+    lastModified: Date.now()
+  });
+}
+
+async function uploadComprovante(farmId, file) {
+  assertCloudReady();
+  assertFarmId(farmId);
+  if (!(file instanceof File)) throw new TypeError('Selecione um arquivo válido.');
+  if (file.size > 5 * 1024 * 1024) throw new Error('O arquivo deve ter no máximo 5 MB.');
+  if (!(file.type.startsWith('image/') || file.type === 'application/pdf')) {
+    throw new Error('Use uma imagem ou um arquivo PDF.');
+  }
+
+  const preparedFile = file.type.startsWith('image/')
+    ? await compressImageToJpeg(file)
+    : file;
+  const signed = await workerPost('/api/cloudinary/sign', { farmId });
+  const form = new FormData();
+  form.append('file', preparedFile);
+  form.append('api_key', signed.apiKey);
+  form.append('timestamp', String(signed.timestamp));
+  form.append('folder', signed.folder);
+  form.append('allowed_formats', signed.allowedFormats);
+  form.append('signature', signed.signature);
+
+  const uploadUrl = 'https://api.cloudinary.com/v1_1/'
+    + encodeURIComponent(signed.cloudName) + '/auto/upload';
+  const response = await fetch(uploadUrl, { method: 'POST', body: form });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.secure_url || !result.public_id) {
+    throw new Error(result.error?.message || 'O Cloudinary não concluiu o envio do comprovante.');
+  }
+  return {
+    url: result.secure_url,
+    publicId: result.public_id,
+    bytes: result.bytes || preparedFile.size,
+    format: result.format || (preparedFile.type === 'application/pdf' ? 'pdf' : 'jpg')
+  };
+}
+
+async function dispatchAlert({ farmId, severity = 'info', title, message, test = false, to }) {
+  assertCloudReady();
+  const path = test ? '/api/alerts/test' : '/api/alerts/dispatch';
+  return workerPost(path, { farmId, severity, title, message, to });
+}
+
+const LocationBridge = {
+  async fetchCep(cep) {
+    const digits = String(cep || '').replace(/\D/g, '');
+    if (!/^\d{8}$/.test(digits)) throw new Error('Informe um CEP com 8 dígitos.');
+    const response = await fetch('https://viacep.com.br/ws/' + digits + '/json/');
+    if (!response.ok) throw new Error('Não foi possível consultar o ViaCEP.');
+    const result = await response.json();
+    if (result.erro) throw new Error('CEP não encontrado.');
+    return result;
+  },
+
+  async geocodeCity(cityQuery) {
+    const queryText = safeText(cityQuery);
+    if (queryText.length < 2) throw new Error('Informe o nome da cidade para pesquisar.');
+    const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
+    url.search = new URLSearchParams({
+      name: queryText,
+      count: '10',
+      language: 'pt',
+      format: 'json'
+    }).toString();
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Falha na pesquisa de localização Open-Meteo.');
+    const data = await response.json();
+    return (data.results || []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      admin1: item.admin1 || '',
+      country: item.country || '',
+      latitude: item.latitude,
+      longitude: item.longitude,
+      timezone: item.timezone || 'America/Fortaleza'
+    }));
+  },
+
+  async fetchWeather(latitude, longitude) {
+    const lat = Number(latitude);
+    const lon = Number(longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)
+        || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      throw new Error('Coordenadas geográficas inválidas.');
+    }
+    const url = new URL('https://api.open-meteo.com/v1/forecast');
+    url.search = new URLSearchParams({
+      latitude: String(lat),
+      longitude: String(lon),
+      current: 'temperature_2m,relative_humidity_2m,wind_speed_10m,apparent_temperature',
+      timezone: 'auto'
+    }).toString();
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Falha ao consultar o clima Open-Meteo.');
+    return response.json();
+  }
+};
+
+async function listCollection(pathSegments) {
+  const result = await getDocs(collection(db, ...pathSegments));
+  return docsArray(result);
+}
+
+function downloadJson(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+const AdminBridge = {
+  async listAllUsers() {
+    assertCloudReady();
+    return listCollection(['users']);
+  },
+
+  async listAllFarms() {
+    assertCloudReady();
+    return listCollection(['farms']);
+  },
+
+  async listFarmMembers(farmId) {
+    assertCloudReady();
+    return listCollection(['farms', assertFarmId(farmId), 'members']);
+  },
+
+  async listAllDevices() {
+    assertCloudReady();
+    const result = await listCollection(['devices']);
+    return result.map((device) => ({
+      ...device,
+      online: timestampToMillis(device.lastSeenAt) > 0
+        && Date.now() - timestampToMillis(device.lastSeenAt) <= 5 * 60 * 1000
+    }));
+  },
+
+  async registerDevice({ uid, name, farmId, mode = 'test', enabledMetrics = STARTER_METRICS }) {
+    assertCloudReady();
+    const deviceUid = safeText(uid);
+    if (!deviceUid) throw new Error('Informe o UID do usuário ESP32 cadastrado no Firebase Authentication.');
+    if (!['test', 'sensor'].includes(mode)) throw new Error('Modo ESP32 inválido.');
+    await setDoc(doc(db, 'devices', deviceUid), {
+      uid: deviceUid,
+      name: safeText(name, 'ESP32'),
+      farmId: assertFarmId(farmId),
+      mode: mode,
+      active: true,
+      enabledMetrics: normalizeMetricList(enabledMetrics),
+      alertedOffline: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    await this.logAuditAction({
+      action: 'register_device',
+      targetType: 'device',
+      targetId: deviceUid,
+      details: { farmId, mode, enabledMetrics: normalizeMetricList(enabledMetrics) }
+    });
+    return true;
+  },
+
+  async updateDevice(deviceUid, updates) {
+    assertCloudReady();
+    const allowed = { ...updates, updatedAt: serverTimestamp() };
+    if (Object.prototype.hasOwnProperty.call(allowed, 'enabledMetrics')) {
+      allowed.enabledMetrics = normalizeMetricList(allowed.enabledMetrics);
+    }
+    await updateDoc(doc(db, 'devices', safeText(deviceUid)), allowed);
+    await this.logAuditAction({
+      action: 'update_device',
+      targetType: 'device',
+      targetId: safeText(deviceUid),
+      details: updates
+    });
+    return true;
+  },
+
+  async setFarmSensors(farmId, metrics) {
+    assertCloudReady();
+    const allowedMetrics = normalizeMetricList(metrics);
+    await updateDoc(doc(db, 'farms', assertFarmId(farmId)), {
+      farmAllowedMetrics: allowedMetrics,
+      updatedAt: serverTimestamp()
+    });
+    await this.logAuditAction({
+      action: 'set_farm_sensors',
+      targetType: 'farm',
+      targetId: farmId,
+      details: { allowedMetrics }
+    });
+    return true;
+  },
+
+  async setUserSensors(farmId, userUid, {
+    allowedMetrics,
+    canViewFinancials,
+    canControlRelays
+  }) {
+    assertCloudReady();
+    const auditDetails = {};
+    const updates = { updatedAt: serverTimestamp() };
+    if (Array.isArray(allowedMetrics)) {
+      updates.allowedMetrics = normalizeMetricList(allowedMetrics);
+      auditDetails.allowedMetrics = updates.allowedMetrics;
+    }
+    if (typeof canViewFinancials === 'boolean') {
+      updates.canViewFinancials = canViewFinancials;
+      auditDetails.canViewFinancials = canViewFinancials;
+    }
+    if (typeof canControlRelays === 'boolean') {
+      updates.canControlRelays = canControlRelays;
+      auditDetails.canControlRelays = canControlRelays;
+    }
+    await updateDoc(farmDoc(farmId, 'members', safeText(userUid)), updates);
+    await this.logAuditAction({
+      action: 'set_user_permissions',
+      targetType: 'member',
+      targetId: safeText(userUid),
+      details: auditDetails
+    });
+    return true;
+  },
+
+  async logAuditAction({ action, targetType, targetId, details = {} }) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const ref = await addDoc(collection(db, 'admin_audit_logs'), {
+      action: safeText(action),
+      targetType: safeText(targetType),
+      targetId: safeText(targetId),
+      details: details,
+      actorUid: user.uid,
+      actorEmail: safeText(user.email),
+      createdAt: serverTimestamp()
+    });
+    return ref.id;
+  },
+
+  async exportFullBackupJson() {
+    assertCloudReady();
+    const [users, farms, devices, auditLogs, publicTrace] = await Promise.all([
+      this.listAllUsers(),
+      this.listAllFarms(),
+      this.listAllDevices(),
+      listCollection(['admin_audit_logs']),
+      listCollection(['public_trace'])
+    ]);
+    const farmExports = await Promise.all(farms.map(async (farm) => {
+      const collections = {};
+      for (const collectionName of FARM_SUBCOLLECTIONS) {
+        try {
+          collections[collectionName] = await listCollection([
+            'farms', farm.id, collectionName
+          ]);
+        } catch (error) {
+          collections[collectionName] = { error: error.message || 'Falha na leitura' };
+        }
+      }
+      return { ...farm, collections };
+    }));
+    const backup = {
+      format: 'granja-modular-firestore-export-v1',
+      exportedAt: new Date().toISOString(),
+      projectId: FIREBASE_CFG.projectId,
+      users: users,
+      farms: farmExports,
+      devices: devices,
+      admin_audit_logs: auditLogs,
+      public_trace: publicTrace
+    };
+    downloadJson('granja-modular-backup-' + new Date().toISOString().slice(0, 10) + '.json', backup);
+    return backup;
+  }
+};
+
+const RelayBridge = {
+  async add(farmId, data = {}) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const ref = await addDoc(collection(db, 'farms', assertFarmId(farmId), 'relays'), {
+      name: safeText(data.name, 'Relé'),
+      desc: safeText(data.desc),
+      desiredOn: false,
+      actualOn: false,
+      mode: 'manual',
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    return { id: ref.id, name: safeText(data.name, 'Relé'), desiredOn: false, actualOn: false };
+  },
+
+  async remove(farmId, relayId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'relays', safeText(relayId)));
+    return true;
+  }
+};
+
+const TraceBridge = {
+  async publish(farmId, flock, options = {}) {
+    assertCloudReady();
+    assertFarmId(farmId);
+    if (!flock || !flock.id) throw new Error('Lote inválido para publicação.');
+    const code = safeText(options.code || flock.traceCode)
+      || Array.from(crypto.getRandomValues(new Uint8Array(12)))
+        .map((value) => value.toString(16).padStart(2, '0')).join('');
+    if (!/^[A-Za-z0-9_-]{12,64}$/.test(code)) {
+      throw new Error('Código público de rastreabilidade inválido.');
+    }
+    const publicData = {
+      code,
+      farmId,
+      farmName: safeText(options.farmName, 'Granja participante'),
+      flockName: safeText(flock.nome, 'Lote sem nome'),
+      profile: safeText(flock.perfil),
+      lineage: safeText(flock.linhagem),
+      startDate: safeText(flock.entrada),
+      endDate: safeText(options.endDate || (flock.closedAt && typeof flock.closedAt.toDate === 'function' ? flock.closedAt.toDate().toISOString().slice(0, 10) : '')),
+      initialBirds: Number.isFinite(Number(flock.avesIniciais)) ? Number(flock.avesIniciais) : null,
+      currentBirds: Number.isFinite(Number(flock.avesAtuais)) ? Number(flock.avesAtuais) : null,
+      status: safeText(flock.status, 'informado pelo produtor'),
+      publicNotes: safeText(options.publicNotes).slice(0, 500),
+      published: true,
+      updatedAt: serverTimestamp()
+    };
+    if (!publicData.startDate) throw new Error('O lote precisa ter data de entrada.');
+    await setDoc(doc(db, 'public_trace', code), {
+      ...publicData,
+      createdAt: serverTimestamp()
+    }, { merge: true });
+    const collectionName = safeText(flock.status).toLowerCase() === 'closed' ? 'closed_flocks' : 'flocks';
+    await updateDoc(farmDoc(farmId, collectionName, safeText(flock.id)), {
+      traceCode: code,
+      updatedAt: serverTimestamp()
+    });
+    return code;
+  },
+
+  async get(code) {
+    assertCloudReady();
+    const safeCode = safeText(code);
+    if (!/^[A-Za-z0-9_-]{12,64}$/.test(safeCode)) throw new Error('Código de rastreabilidade inválido.');
+    const snapshot = await getDoc(doc(db, 'public_trace', safeCode));
+    const data = snapshotObject(snapshot);
+    if (!data || data.published !== true) throw new Error('Registro público não encontrado ou indisponível.');
+    return data;
+  }
+};
+
+const PrivacyBridge = {
+  async exportFarmData(farmId, context = activeContext) {
+    assertCloudReady();
+    if (!context || context.farmId !== farmId) {
+      throw new Error('A exportação LGPD só pode incluir a granja vinculada à sessão atual.');
+    }
+    const member = context.member || {};
+    const allowedMetrics = normalizeMetricList(member.allowedMetrics);
+    const [farmSnapshot, settings, flocks, closedFlocks, records, sanitary, latest, history, relays] = await Promise.all([
+      getDoc(doc(db, 'farms', farmId)),
+      SettingsBridge.get(farmId),
+      FlocksBridge.list(farmId),
+      FlocksBridge.listClosed(
+        farmId,
+        context.isAdmin === true || member.role === 'owner' || member.canViewFinancials === true
+      ),
+      RecordsBridge.list(farmId, member.role === 'owner' || member.canViewFinancials === true, context.isAdmin === true),
+      SanitaryBridge.list(farmId),
+      Promise.all(allowedMetrics.map(async (metric) => {
+        const snap = await getDoc(farmDoc(farmId, 'sensor_latest', metric));
+        return snapshotObject(snap);
+      })),
+      SensorBridge.fetchHistory(farmId, allowedMetrics, context.isAdmin === true, 1000),
+      listCollection(['farms', farmId, 'relays'])
+    ]);
+    const result = {
+      exportedAt: new Date().toISOString(),
+      user: {
+        uid: context.user.uid,
+        email: context.user.email || null
+      },
+      farm: snapshotObject(farmSnapshot),
+      settings: settings,
+      flocks: flocks,
+      closed_flocks: closedFlocks,
+      records: records,
+      sanitary: sanitary,
+      sensor_latest: latest.filter(Boolean),
+      sensor_history: history,
+      relays: relays,
+      allowedMetrics: allowedMetrics
+    };
+    downloadJson('meus-dados-granja-' + new Date().toISOString().slice(0, 10) + '.json', result);
+    return result;
+  }
+};
+
+const GranjaCloud = Object.freeze({
+  configured: FIREBASE_READY,
+  mode: FIREBASE_READY ? 'firebase' : 'demo',
+  sdkVersion: SDK_VERSION,
+  projectId: FIREBASE_READY ? FIREBASE_CFG.projectId : null,
+  relayTransport: CFG.relayTransport || 'firestore',
+  STARTER_METRICS,
+  ADVANCED_METRICS,
+  ALL_METRICS,
+  AuthBridge,
+  SensorBridge,
+  RecordsBridge,
+  FlocksBridge,
+  SettingsBridge,
+  SanitaryBridge,
+  RelayBridge,
+  TraceBridge,
+  AdminBridge,
+  PrivacyBridge,
+  LocationBridge,
+  uploadComprovante,
+  dispatchAlert,
+  get db() { return db; },
+  get auth() { return auth; }
+});
+
+window.GranjaCloud = GranjaCloud;
+console.info('[Granja Modular] Ponte Firebase carregada:', GranjaCloud.mode);

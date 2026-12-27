@@ -2,7 +2,11 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="description" content="Gestão de granjas familiares de postura e corte." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/granja-modular.svg" type="image/svg+xml" />
   <title>Granja Modular — Gestão Inteligente para Pequenas Granjas</title>
 
   <!-- Fonte Inter -->
@@ -45,8 +49,11 @@
   <!-- Bibliotecas: Lucide Icons e Chart.js -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="./supabase-config.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Anexos e dados operacionais são servidos pela ponte Firebase/Cloudinary. -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+  <!-- Firebase é opcional; sem firebase-config.js, o app inicia em Modo Demo. -->
+  <script src="./firebase-config.js" onerror="window.GRANJA_CLOUD_CONFIG = window.GRANJA_CLOUD_CONFIG || {}; "></script>
+  <script type="module" src="./cloud-bridge.js"></script>
 
   <style>
     * { -webkit-tap-highlight-color: transparent; }
@@ -64,6 +71,12 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
     .dark ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.55); }
+    body { padding-bottom: env(safe-area-inset-bottom); }
+    .gm-bottom-nav { padding-bottom: max(.55rem, env(safe-area-inset-bottom)); }
+    .gm-bottom-nav button { min-height: 3.35rem; }
+    @media (min-width: 1024px) { .gm-bottom-nav { display: none; } }
+    @media (max-width: 1023px) { main.gm-main-content { padding-bottom: 6.75rem; } }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #10b981; outline-offset: 2px; }
 
   </style>
 </head>
@@ -82,10 +95,58 @@
     // 1. UTILITÁRIOS GLOBAIS E FORMATAÇÃO
     // =========================================================================
     let activeCharts = [];
+    // Supabase permanece temporariamente apenas para anexos legados durante a transição.
     const SUPABASE_CONFIG = window.GRANJA_SUPABASE_CONFIG || {};
     const supabaseClient = window.supabase && SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey
       ? window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey)
       : null;
+    let telemetryUnsubscribe = null;
+    let telemetryPollingTimer = null;
+    let fallbackAudioContext = null;
+    let lastTelemetryHistoryRefresh = 0;
+
+    function cloudReady() {
+      return !!(window.GranjaCloud && window.GranjaCloud.configured === true);
+    }
+
+    function timestampMillis(value) {
+      if (!value) return 0;
+      if (typeof value.toMillis === 'function') return value.toMillis();
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function formatDuration(ms) {
+      if (!Number.isFinite(ms) || ms < 0) return '—';
+      const minutes = Math.floor(ms / 60000);
+      const hours = Math.floor(minutes / 60);
+      const remainder = minutes % 60;
+      return hours ? hours + ' h ' + String(remainder).padStart(2, '0') + ' min' : remainder + ' min';
+    }
+
+    // Som por ação do usuário: verifica Tone antes de usar e reutiliza um único AudioContext.
+    async function playAlertTone() {
+      if (typeof Tone !== 'undefined' && Tone && typeof Tone.start === 'function') {
+        await Tone.start();
+        if (!window.__gmToneSynth && typeof Tone.Synth === 'function') window.__gmToneSynth = new Tone.Synth().toDestination();
+        if (window.__gmToneSynth) { window.__gmToneSynth.triggerAttackRelease('A5', '8n'); return; }
+      }
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!fallbackAudioContext) fallbackAudioContext = new AudioContextClass();
+      if (fallbackAudioContext.state === 'suspended') await fallbackAudioContext.resume();
+      const oscillator = fallbackAudioContext.createOscillator();
+      const gain = fallbackAudioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, fallbackAudioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.12, fallbackAudioContext.currentTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, fallbackAudioContext.currentTime + 0.22);
+      oscillator.connect(gain);
+      gain.connect(fallbackAudioContext.destination);
+      oscillator.start();
+      oscillator.stop(fallbackAudioContext.currentTime + 0.23);
+    }
 
     function formatBRL(val) {
       return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -100,16 +161,22 @@
         .replace(/'/g, '&#39;');
     }
 
-    function copyTextToClipboard(text, successMsg) {
+    async function copyTextToClipboard(text, successMsg) {
       try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(String(text));
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = String(text);
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const copied = document.execCommand('copy');
+          ta.remove();
+          if (!copied) throw new Error('Fallback de cópia indisponível.');
+        }
         Services.NotificationService.toast(successMsg || 'Copiado para a área de transferência!', 'success');
       } catch (e) {
         Services.NotificationService.toast('Não foi possível copiar automaticamente.', 'warning');
@@ -145,10 +212,17 @@
         authView: 'login', // login | cadastro | recuperar
         user: null,
         farmId: null,
+        member: null,
+        isAdmin: false,
+        allowedMetrics: [],
+        devices: [],
+        selectedDeviceUid: null,
+        selectedMetricKey: null,
         dataLoading: false,
         dataError: '',
         authError: '',
         mobileMenuOpen: false,
+        previewOnly: false,
 
         // Preferências da granja carregadas de farm_settings.
         profile: null,
@@ -173,12 +247,12 @@
 
         lotes: [],
         config: { granjaNome: '', cidade: '' },
-        telemetry: { latest: null, loading: false, error: '' }
+        telemetry: { latest: {}, history: [], loading: true, historyLoading: false, error: '' },
+        passwordResetCode: ''
       };
     }
 
     const state = createInitialState();
-    let telemetryPollingTimer = null;
 
     // =========================================================================
     // 3. Camada de acesso a dados e servicos realmente configurados.
@@ -510,60 +584,221 @@
       }
     };
 
-    function clearFarmData() {
-      if (telemetryPollingTimer !== null) {
-        clearInterval(telemetryPollingTimer);
-        telemetryPollingTimer = null;
+    // =========================================================================
+    // 3.3 CAMADA FIREBASE ATIVA — Supabase fica somente como compatibilidade temporária do armazenamento antigo de anexos até o Lote 4.
+    // =========================================================================
+    Services.AuthService = {
+      async login(email, password) {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: configure firebase-config.js para habilitar login e sincronização.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signIn(email, password); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível entrar na conta Firebase.'; renderApp(); }
+      },
+      async register({ name, email, granja, cidade, password, termsAccepted }) {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: o cadastro ficará bloqueado até configurar o Firebase.'; renderApp(); return; }
+        if (termsAccepted !== true) { state.authError = 'É obrigatório aceitar os Termos de Uso e a Política de Privacidade/LGPD.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signUp({ name, email, farmName: granja, city: cidade, password, termsAccepted }); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível criar a conta Firebase.'; renderApp(); }
+      },
+      async loginGoogle() {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: configure o Firebase antes de habilitar o login Google.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signInGoogle(); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível entrar com Google.'; renderApp(); }
+      },
+      async resetPassword(email) {
+        if (!cloudReady()) { state.authError = 'Firebase ainda não está configurado.'; renderApp(); return; }
+        try {
+          await GranjaCloud.AuthBridge.resetPassword(email); state.authError = ''; state.authView = 'login';
+          Services.NotificationService.toast('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.', 'success'); renderApp();
+        } catch (error) { state.authError = error.message || 'Não foi possível enviar o link de recuperação.'; renderApp(); }
+      },
+      async updatePassword(password) {
+        if (!cloudReady() || !state.passwordResetCode) { state.authError = 'O link de redefinição expirou ou é inválido. Solicite um novo e-mail.'; renderApp(); return; }
+        try {
+          await GranjaCloud.AuthBridge.completePasswordReset(state.passwordResetCode, password);
+          state.passwordResetCode = ''; state.authView = 'login'; state.authError = '';
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+          Services.NotificationService.toast('Senha atualizada. Entre com a nova senha.', 'success'); renderApp();
+        } catch (error) { state.authError = error.message || 'Não foi possível atualizar a senha.'; renderApp(); }
+      },
+      configurationRequired() { state.authError = 'Firebase não configurado. Copie firebase-config.example.js para firebase-config.js e preencha os dados públicos do Firebase Web.'; renderApp(); },
+      async logout() {
+        try {
+          if (cloudReady() && GranjaCloud.AuthBridge.currentUser()) await GranjaCloud.AuthBridge.signOut();
+          clearFarmData(); state.user = null; state.authView = 'login'; state.dataError = ''; renderApp();
+        } catch (error) { Services.NotificationService.toast('Não foi possível encerrar a sessão: ' + error.message, 'error'); }
       }
-      state.lotes = [];
-      state.registros = [];
-      state.farmId = null;
-      state.route = 'dashboard';
-      state.profile = null;
-      state.config = { granjaNome: '', cidade: '' };
-      state.telemetry = { latest: null, loading: false, error: '' };
+    };
+
+    Services.DataService = {
+      async load(context) {
+        if (!cloudReady()) throw new Error('Firebase não configurado.');
+        if (!context || !context.user || !context.farmId) throw new Error('A sessão não possui uma granja vinculada. Verifique a associação do usuário no Firebase.');
+        const farmId = context.farmId, member = context.member || {};
+        const [settings, flocks, records, devices] = await Promise.all([
+          GranjaCloud.SettingsBridge.get(farmId), GranjaCloud.FlocksBridge.list(farmId),
+          GranjaCloud.RecordsBridge.list(farmId, member.role === 'owner' || member.canViewFinancials === true, context.isAdmin === true),
+          GranjaCloud.SensorBridge.listFarmDevices(farmId).catch(() => [])
+        ]);
+        state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true;
+        const farmAllowedMetrics = Array.isArray(context.farm?.farmAllowedMetrics)
+          ? context.farm.farmAllowedMetrics
+          : [];
+        state.allowedMetrics = state.isAdmin
+          ? [...GranjaCloud.ALL_METRICS]
+          : (Array.isArray(member.allowedMetrics)
+            ? member.allowedMetrics.filter(key =>
+                GranjaCloud.ALL_METRICS.includes(key) && farmAllowedMetrics.includes(key)
+              )
+            : []);
+        state.devices = devices;
+        state.selectedDeviceUid = devices.some(device => device.id === state.selectedDeviceUid) ? state.selectedDeviceUid : (devices[0]?.id || null);
+        if (!state.allowedMetrics.includes(state.selectedMetricKey)) {
+          state.selectedMetricKey = state.allowedMetrics[0] || null;
+        }
+        const general = settings.general || {};
+        state.config = Object.assign({}, general, { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' });
+        state.profile = ['poedeiras', 'corte'].includes(general.perfil) ? general.perfil : null;
+        state.weather.city = state.config.cidade; state.lotes = flocks; state.registros = records;
+        state.user = { id: context.user.uid, name: context.user.displayName || context.user.email || 'Produtor', email: context.user.email || '' };
+        state.dataLoading = false; state.dataError = '';
+        state.telemetry = { latest: {}, history: [], loading: true, historyLoading: false, error: '' };
+        if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
+        if (state.allowedMetrics.length) {
+          telemetryUnsubscribe = GranjaCloud.SensorBridge.subscribeLatest(farmId, state.allowedMetrics, state.isAdmin,
+            (latest) => { if (state.farmId !== farmId) return; state.telemetry.latest = latest; state.telemetry.loading = false; if (state.user && ['dashboard', 'alertas'].includes(state.route)) renderApp(); },
+            (error, metricKey) => { state.telemetry.error = 'Acesso à métrica ' + metricKey + ': ' + error.message; }
+          );
+        } else state.telemetry.loading = false;
+        renderApp();
+        if (state.config.cidade) Services.WeatherService.fetchLive();
+        await this.refreshTelemetryHistory(); startTelemetryPolling();
+      },
+      async saveSettings(data) { await GranjaCloud.SettingsBridge.save(state.farmId, Object.assign({}, data, { perfil: state.profile })); return true; },
+      async insert(table, data) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.add(state.farmId, data);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.add(state.farmId, data);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async update(table, id, data) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.update(state.farmId, id, data);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.update(state.farmId, id, data);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async remove(table, id) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.remove(state.farmId, id);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.remove(state.farmId, id);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async refreshTelemetryHistory() {
+        if (!cloudReady() || !state.farmId || !state.allowedMetrics.length) return;
+        state.telemetry.historyLoading = true;
+        try {
+          // Reserva até 288 amostras por métrica/dispositivo para manter a janela de 24h
+          // mesmo quando há mais de um ESP32 publicando na mesma granja.
+          const historyLimit = Math.min(1000, 288 * Math.max(1, state.devices.length));
+          const history = await GranjaCloud.SensorBridge.fetchHistory(state.farmId, state.allowedMetrics, state.isAdmin, historyLimit);
+          if (!state.farmId) return;
+          const cutoff = Date.now() - 86400000;
+          state.telemetry.history = history.filter(item => timestampMillis(item.createdAt) >= cutoff);
+          state.telemetry.error = ''; lastTelemetryHistoryRefresh = Date.now();
+        } catch (error) { state.telemetry.error = error.message || 'Falha ao carregar o histórico de sensores.'; }
+        finally { state.telemetry.historyLoading = false; if (state.user && ['dashboard', 'alertas'].includes(state.route)) renderApp(); }
+      }
+    };
+
+    Services.TelemetryService = {
+      async refreshLatest() { if (!state.farmId || state.telemetry.historyLoading) return; await Services.DataService.refreshTelemetryHistory(); },
+      async selectDevice(deviceUid) {
+        state.selectedDeviceUid = deviceUid || null;
+        // Mantém o snapshot completo em memória para que alternar entre placas
+        // não apague a última leitura das demais. A visualização filtra pelo UID.
+        renderApp();
+        await Services.DataService.refreshTelemetryHistory();
+      }
+    };
+
+    function clearFarmData() {
+      if (telemetryPollingTimer !== null) { clearInterval(telemetryPollingTimer); telemetryPollingTimer = null; }
+      if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
+      state.lotes = []; state.registros = []; state.devices = [];
+      state.member = null; state.isAdmin = false; state.allowedMetrics = [];
+      state.selectedDeviceUid = null; state.selectedMetricKey = null; state.farmId = null; state.route = 'dashboard';
+      state.profile = null; state.previewOnly = false; state.config = { granjaNome: '', cidade: '' };
+      state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
     }
 
     function startTelemetryPolling() {
       if (telemetryPollingTimer !== null) clearInterval(telemetryPollingTimer);
-      telemetryPollingTimer = setInterval(() => {
-        if (state.user && state.farmId) Services.TelemetryService.refreshLatest();
+      telemetryPollingTimer = setInterval(async () => {
+        if (!state.user || !state.farmId) return;
+        const requestedFarmId = state.farmId;
+        try {
+          const devices = await GranjaCloud.SensorBridge.listFarmDevices(requestedFarmId);
+          if (state.farmId !== requestedFarmId) return;
+          state.devices = devices;
+          if (!devices.some(device => device.id === state.selectedDeviceUid)) {
+            state.selectedDeviceUid = devices[0]?.id || null;
+          }
+        } catch (error) {
+          state.telemetry.error = error.message || 'Falha ao atualizar o estado dos dispositivos.';
+        }
+        if (Date.now() - lastTelemetryHistoryRefresh > 300000) {
+          await Services.DataService.refreshTelemetryHistory();
+        } else if (['dashboard', 'alertas'].includes(state.route)) {
+          renderApp();
+        }
       }, 60000);
     }
 
-    async function loadUserData(session) {
-      if (!session || !supabaseClient) return;
-      if (state.dataLoading && state.user && state.user.id === session.user.id) return;
-      state.dataLoading = true;
-      state.dataError = '';
+    async function loadUserData(context) {
+      if (!context || !context.user || !context.farmId) {
+        if (context && context.error) throw context.error;
+        throw new Error('Não foi possível identificar a granja vinculada à sessão.');
+      }
+      if (state.dataLoading && state.user && state.user.id === context.user.uid) return;
+      state.dataLoading = true; state.dataError = '';
       state.user = {
-        id: session.user.id,
-        name: (session.user.user_metadata && session.user.user_metadata.name) || session.user.email,
-        email: session.user.email
+        id: context.user.uid,
+        name: context.user.displayName || context.user.email || 'Produtor',
+        email: context.user.email || ''
       };
       renderApp();
       try {
-        await Services.DataService.load(session);
+        await Services.DataService.load(context);
       } catch (error) {
         state.dataLoading = false;
-        state.dataError = error.message || 'Falha ao carregar os dados da granja.';
+        state.dataError = error.message || 'Falha ao carregar os dados da granja no Firebase.';
         renderApp();
       }
     }
 
-    function initializeAuth() {
-      if (!supabaseClient) return;
-      supabaseClient.auth.onAuthStateChange((event, session) => {
-        if (event === 'PASSWORD_RECOVERY') {
-          state.authView = 'nova-senha';
-          state.authError = '';
-          renderApp();
-          return;
-        }
-        if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
-          if (session) {
-            if (state.user && state.user.id === session.user.id && !state.dataError) return;
-            window.setTimeout(() => loadUserData(session), 0);
+    async function initializeAuth() {
+      const params = new URLSearchParams(window.location.search);
+      const actionMode = params.get('mode');
+      const actionCode = params.get('oobCode');
+      if (actionMode === 'resetPassword' && actionCode) {
+        state.authView = 'nova-senha';
+        state.passwordResetCode = actionCode;
+      }
+      if (!window.GranjaCloud || !GranjaCloud.configured) {
+        state.cloudMode = 'demo';
+        renderApp();
+        return;
+      }
+      try {
+        GranjaCloud.AuthBridge.onChange((context) => {
+          if (context && context.error) {
+            state.dataLoading = false;
+            state.dataError = context.error.message || 'Falha na autorização do workspace.';
+            renderApp();
+            return;
+          }
+          if (context) {
+            if (state.user && state.user.id === context.user.uid && state.farmId === context.farmId && !state.dataError) return;
+            loadUserData(context);
           } else {
             clearFarmData();
             state.user = null;
@@ -571,8 +806,23 @@
             state.dataError = '';
             renderApp();
           }
+        }, (error) => {
+          state.dataLoading = false;
+          state.dataError = error.message || 'Falha ao verificar a sessão Firebase.';
+          renderApp();
+        });
+        if (actionMode === 'resetPassword' && actionCode) {
+          try {
+            await GranjaCloud.AuthBridge.verifyPasswordResetCode(actionCode);
+          } catch (_) {
+            state.authError = 'O link de redefinição expirou ou é inválido. Solicite outro e-mail.';
+          }
+          renderApp();
         }
-      });
+      } catch (error) {
+        state.dataError = error.message || 'Não foi possível inicializar o Firebase Authentication.';
+        renderApp();
+      }
     }
 
     function toggleTheme() {
@@ -591,15 +841,40 @@
     }
 
     function setRoute(r) {
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos'];
+      if (!routes.includes(r)) r = 'dashboard';
       state.route = r;
       state.mobileMenuOpen = false;
+      if (window.location.hash !== '#' + r) window.location.hash = r;
       renderApp();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function syncRouteFromHash() {
+      const hash = String(window.location.hash || '#dashboard');
+      const route = hash.replace(/^#/, '').split('/')[0];
+      if (route === 'trace') {
+        if (state.route !== 'trace') { state.route = 'trace'; state.mobileMenuOpen = false; renderApp(); }
+        window.GM4?.onHashChange(hash);
+        return;
+      }
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos'];
+      if (routes.includes(route) && state.route !== route) {
+        state.route = route;
+        state.mobileMenuOpen = false;
+        renderApp();
+      }
+      window.GM4?.onHashChange(hash);
+    }
+
+    async function selectTelemetryDevice(uid) {
+      await Services.TelemetryService.selectDevice(uid);
     }
 
     async function setProfile(profile) {
       if (!['poedeiras', 'corte'].includes(profile)) return;
       const previous = state.profile;
+      if (state.previewOnly) { state.profile = profile; renderApp(); return; }
       state.profile = profile;
       try {
         await Services.DataService.saveSettings(state.config);
@@ -619,78 +894,110 @@
       return `<section class="max-w-3xl mx-auto my-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-night-800 p-6 sm:p-8"><h2 class="text-xl font-extrabold">${escapeHtml(title)}</h2><p class="mt-3 text-sm text-slate-600 dark:text-slate-300">${escapeHtml(reason)}</p><p class="mt-4 text-xs text-slate-500 dark:text-slate-400">Disponivel quando a integracao e os dados reais necessarios estiverem configurados.</p></section>`;
     }
 
+
     function renderAuth() {
       const isDark = state.theme === 'dark';
+      const firebaseConfigured = cloudReady();
+      const disabled = firebaseConfigured ? '' : 'disabled';
       return `
         <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-emerald-50/40 to-slate-100 dark:from-night-950 dark:via-night-900 dark:to-emerald-950/30 relative">
-          <button onclick="toggleTheme()" title="Alternar Modo Dark/Light" class="fixed top-4 right-4 p-2.5 rounded-xl bg-white/90 dark:bg-night-800 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer">
+          <button onclick="toggleTheme()" title="Alternar tema" class="fixed top-4 right-4 p-2.5 rounded-xl bg-white/90 dark:bg-night-800 border border-slate-200 dark:border-slate-700 shadow-sm">
             <i data-lucide="${isDark ? 'sun' : 'moon'}" class="w-5 h-5 text-amber-500"></i>
           </button>
-
           <div class="w-full max-w-md bg-white dark:bg-night-800 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-2xl animate-view">
             <div class="flex items-center gap-3 mb-6">
-              <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center shadow-lg shadow-agro-600/30">
-                <i data-lucide="sprout" class="w-6 h-6"></i>
-              </div>
-              <div>
-                <h1 class="text-xl font-extrabold tracking-tight">Granja Modular</h1>
-                <p class="text-xs text-slate-500 dark:text-slate-400">Agricultura Familiar • Corte &amp; Postura</p>
-              </div>
+              <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center shadow-lg shadow-agro-600/30"><i data-lucide="sprout" class="w-6 h-6"></i></div>
+              <div><h1 class="text-xl font-extrabold tracking-tight">Granja Modular</h1><p class="text-xs text-slate-500 dark:text-slate-400">Agricultura familiar · Corte e postura</p></div>
             </div>
-
-            ${!supabaseClient ? `<div class="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300">Supabase ainda nao configurado. Preencha URL e chave publica em <code>supabase-config.js</code> para habilitar login e dados sincronizados.</div>` : ''}
+            ${!firebaseConfigured ? `
+              <div class="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+                <p class="font-extrabold">MODO DEMO · Firebase não configurado</p>
+                <p class="mt-1">A interface abre normalmente, mas login, cadastro e gravações na nuvem ficam desabilitados. Nada será apresentado como salvo.</p>
+                <p class="mt-2">Copie <code>firebase-config.example.js</code> para <code>firebase-config.js</code> e preencha a configuração pública do Firebase Web.</p>
+                <button type="button" onclick="openVisualPreview()" class="mt-3 w-full py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-900 dark:text-amber-100 font-extrabold text-xs hover:bg-amber-500/25">Abrir prévia visual (somente leitura)</button>
+              </div>
+            ` : ''}
             ${state.authError ? `<div role="alert" class="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300">${escapeHtml(state.authError)}</div>` : ''}
             ${state.authView === 'login' ? `
               <form onsubmit="event.preventDefault(); Services.AuthService.login(document.getElementById('login-email').value, document.getElementById('login-pass').value)" class="space-y-4">
-                <div>
-                  <label class="block text-xs font-bold mb-1.5">E-mail</label>
-                  <input id="login-email" type="email" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500" />
-                </div>
-                <div>
-                  <div class="flex items-center justify-between mb-1.5">
-                    <label class="text-xs font-bold">Senha</label>
-                    <button type="button" onclick="state.authView='recuperar'; renderApp()" class="text-xs text-agro-600 dark:text-agro-400 font-semibold hover:underline cursor-pointer">Esqueci a senha</button>
-                  </div>
-                  <input id="login-pass" type="password" required autocomplete="current-password" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500" />
-                </div>
-                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm shadow-lg shadow-agro-600/25 transition-all cursor-pointer">
-                  Entrar no Painel
-                </button>
+                <div><label for="login-email" class="block text-xs font-bold mb-1.5">E-mail</label><input id="login-email" type="email" required autocomplete="email" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500 disabled:opacity-50" /></div>
+                <div><div class="flex items-center justify-between mb-1.5"><label for="login-pass" class="text-xs font-bold">Senha</label><button type="button" onclick="state.authView='recuperar'; state.authError=''; renderApp()" class="text-xs text-agro-600 dark:text-agro-400 font-semibold hover:underline">Esqueci a senha</button></div><input id="login-pass" type="password" required autocomplete="current-password" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-agro-500 disabled:opacity-50" /></div>
+                <button type="submit" ${disabled} class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm shadow-lg shadow-agro-600/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed">Entrar no painel</button>
               </form>
-
-              <p class="text-center text-xs text-slate-500 dark:text-slate-400 mt-5">
-                Novo por aqui? <button onclick="state.authView='cadastro'; renderApp()" class="text-agro-600 dark:text-agro-400 font-bold hover:underline cursor-pointer">Criar conta</button>
-              </p>
+              <div class="relative my-4"><div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200 dark:border-slate-700"></div></div><div class="relative flex justify-center"><span class="px-3 bg-white dark:bg-night-800 text-[11px] text-slate-500">ou</span></div></div>
+              <button type="button" onclick="Services.AuthService.loginGoogle()" ${disabled} class="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold hover:bg-slate-50 dark:hover:bg-night-900 disabled:opacity-50">Continuar com Google</button>
+              <p class="text-center text-xs text-slate-500 dark:text-slate-400 mt-5">Novo por aqui? <button onclick="state.authView='cadastro'; state.authError=''; renderApp()" class="text-agro-600 dark:text-agro-400 font-bold hover:underline">Criar conta</button></p>
             ` : state.authView === 'cadastro' ? `
-              <form onsubmit="event.preventDefault(); Services.AuthService.register({ name: document.getElementById('reg-name').value, email: document.getElementById('reg-email').value, granja: document.getElementById('reg-granja').value, cidade: document.getElementById('reg-cidade').value })" class="space-y-3">
-                <h2 class="font-bold text-base">Cadastrar Propriedade</h2>
-                <input id="reg-name" required placeholder="Seu nome completo" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <input id="reg-email" type="email" required autocomplete="email" placeholder="Seu melhor e-mail" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <input id="reg-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="Senha (minimo 8 caracteres)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <input id="reg-granja" required placeholder="Nome do Sítio / Granja" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <input id="reg-cidade" required placeholder="Cidade - UF" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Criar conta e propriedade</button>
-                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline cursor-pointer">Voltar ao Login</button>
+              <form onsubmit="event.preventDefault(); Services.AuthService.register({ name: document.getElementById('reg-name').value, email: document.getElementById('reg-email').value, password: document.getElementById('reg-pass').value, granja: document.getElementById('reg-granja').value, cidade: document.getElementById('reg-cidade').value, termsAccepted: document.getElementById('reg-terms').checked })" class="space-y-3">
+                <h2 class="font-bold text-base">Cadastrar propriedade</h2>
+                <input id="reg-name" required maxlength="120" placeholder="Seu nome completo" autocomplete="name" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-email" type="email" required autocomplete="email" placeholder="Seu melhor e-mail" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="Senha (mínimo 8 caracteres)" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-granja" required maxlength="120" placeholder="Nome do sítio / granja" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <input id="reg-cidade" required maxlength="120" placeholder="Cidade - UF" value="São Luís - MA" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <label class="flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs leading-relaxed"><input id="reg-terms" type="checkbox" required ${disabled} class="mt-0.5 h-4 w-4 accent-emerald-600" /><span>Li e aceito os <strong>Termos de Uso</strong> e a <strong>Política de Privacidade e tratamento de dados (LGPD)</strong>. Entendo que os dados da granja serão usados para fornecer os recursos do sistema e poderei solicitar acesso, exportação ou exclusão da conta.</span></label>
+                <button type="submit" ${disabled} class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm disabled:opacity-50">Criar conta e propriedade</button>
+                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline">Voltar ao login</button>
               </form>
             ` : state.authView === 'nova-senha' ? `
-              <form onsubmit="event.preventDefault(); if (document.getElementById('new-pass').value !== document.getElementById('new-pass-confirm').value) { state.authError='As senhas nao conferem.'; renderApp(); } else Services.AuthService.updatePassword(document.getElementById('new-pass').value)" class="space-y-4">
-                <h2 class="font-bold text-base">Definir nova senha</h2>
-                <input id="new-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="Nova senha (minimo 8 caracteres)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+              <form onsubmit="event.preventDefault(); const a=document.getElementById('new-pass').value; const b=document.getElementById('new-pass-confirm').value; if(a!==b){state.authError='As senhas não conferem.';renderApp();}else Services.AuthService.updatePassword(a)" class="space-y-4">
+                <h2 class="font-bold text-base">Definir nova senha</h2><p class="text-xs text-slate-500 dark:text-slate-400">Escolha uma senha com pelo menos 8 caracteres.</p>
+                <input id="new-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="Nova senha" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
                 <input id="new-pass-confirm" type="password" required minlength="8" autocomplete="new-password" placeholder="Confirme a nova senha" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Atualizar senha</button>
+                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm">Atualizar senha</button>
               </form>
             ` : `
               <form onsubmit="event.preventDefault(); Services.AuthService.resetPassword(document.getElementById('recovery-email').value)" class="space-y-4">
-                <h2 class="font-bold text-base">Recuperar Senha</h2>
-                <p class="text-xs text-slate-500 dark:text-slate-400">Informe o e-mail cadastrado para receber o link de redefinição.</p>
-                <input id="recovery-email" type="email" required placeholder="seu@email.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
-                <button type="submit" class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm cursor-pointer">Enviar Link</button>
-                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline cursor-pointer">Voltar ao Login</button>
+                <h2 class="font-bold text-base">Recuperar senha</h2><p class="text-xs text-slate-500 dark:text-slate-400">Informe o e-mail cadastrado para receber o link de redefinição.</p>
+                <input id="recovery-email" type="email" required autocomplete="email" placeholder="seu@email.com" ${disabled} class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
+                <button type="submit" ${disabled} class="w-full py-3 rounded-xl bg-agro-600 hover:bg-agro-700 text-white font-bold text-sm disabled:opacity-50">Enviar link</button>
+                <button type="button" onclick="state.authView='login'; renderApp()" class="w-full py-2 text-xs text-slate-500 hover:underline">Voltar ao login</button>
               </form>
             `}
+            <p class="mt-5 text-[11px] text-center text-slate-400">Granja Modular · Dados sincronizados pelo Firebase quando configurado.</p>
           </div>
         </div>
       `;
+    }
+
+    function openVisualPreview() {
+      if (cloudReady()) {
+        Services.NotificationService.toast('O Firebase está configurado. Use uma conta autorizada para entrar no workspace real.', 'info');
+        return;
+      }
+      state.previewOnly = true;
+      state.user = { id: 'preview-visual-local', name: 'Prévia visual', email: 'Somente leitura' };
+      state.farmId = 'preview-visual-local';
+      state.member = { uid: 'preview-visual-local', role: 'owner', canViewFinancials: true, canControlRelays: false, allowedMetrics: [] };
+      state.isAdmin = false;
+      state.allowedMetrics = [];
+      state.devices = [];
+      state.selectedDeviceUid = null;
+      state.selectedMetricKey = null;
+      state.lotes = [];
+      state.registros = [];
+      state.closedFlocks = [];
+      state.sanitary = [];
+      state.relays = [];
+      state.limits = {};
+      state.config = { granjaNome: 'Prévia visual — sem dados conectados', cidade: '' };
+      state.profile = 'poedeiras';
+      state.route = 'dashboard';
+      state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
+      state.weather = { city: '', temp: null, umid: null, vento: null, source: 'Consulta externa desativada na prévia', observedAt: '', loading: false, loaded: false };
+      state.dataError = '';
+      state.dataLoading = false;
+      state.mobileMenuOpen = false;
+      const block = async () => {
+        const message = 'Prévia visual somente leitura: configure o Firebase para gravar dados reais.';
+        Services.NotificationService.toast(message, 'warning');
+        throw new Error(message);
+      };
+      Services.DataService.insert = block;
+      Services.DataService.update = block;
+      Services.DataService.remove = block;
+      Services.DataService.saveSettings = block;
+      renderApp();
     }
 
     // =========================================================================
@@ -723,7 +1030,9 @@
           </section>
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><div class="flex items-center justify-between gap-3"><h3 class="font-bold text-sm">Lotes cadastrados</h3><button onclick="setRoute('lotes')" class="text-xs font-bold text-agro-600 dark:text-agro-400">Ver lotes</button></div><p class="mt-3 text-2xl font-extrabold">${activeFlocks}</p><p class="text-xs text-slate-500 dark:text-slate-400">marcados como ativos</p>${state.lotes.length === 0 ? '<p class="mt-3 text-xs text-slate-500 dark:text-slate-400">Nenhum lote cadastrado.</p>' : ''}</section>
-            <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><h3 class="font-bold text-sm">Financeiro do mes</h3><p class="mt-3 text-2xl font-extrabold">${formatBRL(finance.vendas - finance.despesas)}</p><p class="text-xs text-slate-500 dark:text-slate-400">diferenca entre vendas e despesas registradas</p><button onclick="setRoute('financeiro')" class="mt-3 text-xs font-bold text-agro-600 dark:text-agro-400">Abrir financeiro</button></section>
+            ${(state.isAdmin || state.member?.canViewFinancials === true) ? `
+              <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><h3 class="font-bold text-sm">Financeiro do mês</h3><p class="mt-3 text-2xl font-extrabold">${formatBRL(finance.vendas - finance.despesas)}</p><p class="text-xs text-slate-600 dark:text-slate-300">Diferença entre vendas e despesas registradas</p><button onclick="setRoute('financeiro')" class="mt-3 text-xs font-bold text-agro-700 dark:text-agro-300">Abrir financeiro</button></section>
+            ` : ''}
           </div>
           <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><h3 class="font-bold text-sm mb-3">Ultimos lancamentos</h3>${recentRecords.length ? `<div class="divide-y divide-slate-100 dark:divide-slate-800">${recentRecords.map(record => `<div class="py-3 flex items-start justify-between gap-3"><div class="min-w-0"><p class="text-xs font-bold break-words">${escapeHtml(record.titulo)}</p><p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(record.data)} &middot; ${escapeHtml(record.detalhe || '')}</p></div>${record.valor !== null && Number.isFinite(Number(record.valor)) ? `<span class="text-xs font-bold shrink-0">${formatBRL(record.valor)}</span>` : ''}</div>`).join('')}</div>` : '<p class="py-5 text-center text-sm text-slate-500 dark:text-slate-400">Ainda nao ha lancamentos salvos.</p>'}</section>
           <p role="status" class="text-xs text-amber-700 dark:text-amber-300">O modo de teste identifica valores gerados no firmware, não medições físicas. Alertas externos e acionamento de relés não estão conectados.</p>
@@ -1026,35 +1335,218 @@
       `;
     }
 
-    function renderTelemetryPanel() {
-      const telemetry = state.telemetry;
-      const reading = telemetry.latest;
-      const receivedTime = reading ? Date.parse(reading.received_at) : NaN;
-      const hasTimestamp = Number.isFinite(receivedTime);
-      const isStale = !hasTimestamp || Date.now() - receivedTime > 5 * 60 * 1000;
-      const mode = reading && reading.reading_mode;
+
+    function getSelectedDevice() {
+      return state.devices.find(device => device.id === state.selectedDeviceUid) || null;
+    }
+
+    function selectHistoryMetric(metricKey) {
+      if (!state.allowedMetrics.includes(metricKey)) return;
+      state.selectedMetricKey = metricKey;
+      renderApp();
+    }
+
+    function getSelectedMetricHistory() {
+      const metricKey = state.selectedMetricKey;
+      const deviceUid = String(state.selectedDeviceUid || '');
+      if (!metricKey || !deviceUid) return [];
+      return state.telemetry.history
+        .filter(item => item.metricKey === metricKey
+          && String(item.deviceUid || '') === deviceUid
+          && isValidMetricValue(metricKey, item.value))
+        .sort((a, b) => timestampMillis(a.createdAt) - timestampMillis(b.createdAt));
+    }
+
+    function renderMetricHistoryPanel() {
+      const metricKey = state.selectedMetricKey;
+      const history = getSelectedMetricHistory();
+      const labelMap = {
+        temperature_c: 'Temperatura do galpão',
+        humidity_pct: 'Umidade do galpão',
+        pressure_hpa: 'Pressão atmosférica',
+        water_level_pct: 'Nível da água',
+        battery_pct: 'Bateria',
+        ac_ok: 'Alimentação AC',
+        temp_fundo_c: 'Temperatura do fundo',
+        temp_agua_c: 'Temperatura da água',
+        amonia_ppm: 'Amônia',
+        co2_ppm: 'CO₂',
+        umid_cama_pct: 'Umidade da cama',
+        vazao_lh: 'Vazão de água'
+      };
       return `
         <section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 class="font-bold text-sm">ESP32 &middot; telemetria recebida</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Último pacote salvo no Supabase; consulta atualizada automaticamente a cada minuto.</p></div>
-            <button onclick="Services.TelemetryService.refreshLatest()" ${telemetry.loading ? 'disabled' : ''} class="text-xs font-bold text-agro-700 dark:text-agro-300 disabled:opacity-50">${telemetry.loading ? 'Consultando...' : 'Atualizar'}</button>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="font-bold text-sm">Histórico dos sensores · últimas 24 horas</h3>
+              <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Selecione uma métrica para analisar somente as amostras autorizadas do dispositivo selecionado.</p>
+            </div>
+            <span class="text-[10px] font-bold rounded-lg px-2 py-1 bg-slate-100 dark:bg-night-900 text-slate-700 dark:text-slate-200">${history.length} amostras</span>
           </div>
-          ${telemetry.error ? `<p role="alert" class="mt-3 text-xs text-red-600 dark:text-red-300">Falha ao consultar telemetria: ${escapeHtml(telemetry.error)}</p>` : ''}
-          ${!reading ? `<p class="mt-3 text-sm text-slate-500 dark:text-slate-400">${telemetry.loading ? 'Consultando leituras salvas...' : 'Nenhum pacote recebido. Nenhum valor é inventado ou exibido como leitura.'}</p>` : `
-            <div class="mt-3 flex flex-wrap items-center gap-2">
-              <span class="px-2 py-1 rounded-lg text-[10px] font-extrabold ${mode === 'test' ? 'bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200' : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200'}">${mode === 'test' ? 'MODO TESTE' : mode === 'sensor' ? 'MODO SENSORES' : 'MODO NÃO IDENTIFICADO'}</span>
-              <span class="text-xs ${isStale ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}">${isStale ? 'Sem pacote nos últimos 5 minutos' : 'Pacote recente recebido do ESP32'}</span>
+          ${state.allowedMetrics.length ? `
+            <div class="mt-3">
+              <label for="metric-history-select" class="block text-xs font-bold mb-1">Métrica autorizada</label>
+              <select id="metric-history-select" onchange="selectHistoryMetric(this.value)" class="w-full sm:max-w-sm px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm">
+                ${state.allowedMetrics.map(key => `<option value="${escapeHtml(key)}" ${key === metricKey ? 'selected' : ''}>${escapeHtml(labelMap[key] || key)}</option>`).join('')}
+              </select>
             </div>
-            ${mode === 'test' ? '<p class="mt-2 text-[11px] text-amber-700 dark:text-amber-300">Valores gerados no firmware; o pacote veio do ESP32, mas não confirma medições de sensores físicos.</p>' : ''}
-            <div class="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Temperatura DHT22</p><p class="mt-1 text-lg font-extrabold">${Number(reading.temperature_c).toFixed(1)} &deg;C</p></div>
-              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Umidade DHT22</p><p class="mt-1 text-lg font-extrabold">${Number(reading.humidity_pct).toFixed(1)}%</p></div>
-              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Pressão BMP280</p><p class="mt-1 text-lg font-extrabold">${Number(reading.pressure_hpa).toFixed(1)} hPa</p></div>
-              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Nível da caixa</p><p class="mt-1 text-lg font-extrabold">${Number(reading.water_level_pct).toFixed(1)}%</p></div>
-            </div>
-            <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">Dispositivo: ${escapeHtml(reading.device_id)} &middot; recebido ${hasTimestamp ? escapeHtml(new Date(receivedTime).toLocaleString('pt-BR')) : 'sem horário válido'}</p>
-          `}
+            ${history.length ? `<div class="mt-4 h-56"><canvas id="metric-history-chart" aria-label="Histórico de ${escapeHtml(labelMap[metricKey] || metricKey)} nas últimas 24 horas"></canvas></div>` : `<p class="mt-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300">${state.telemetry.historyLoading ? 'Carregando amostras históricas...' : 'Ainda não existem amostras desta métrica para o dispositivo escolhido nas últimas 24 horas.'}</p>`}
+          ` : '<p class="mt-4 text-xs text-slate-600 dark:text-slate-300">Nenhuma métrica foi liberada para esta conta.</p>'}
         </section>`;
+    }
+
+    function initMetricHistoryChart() {
+      const canvas = document.getElementById('metric-history-chart');
+      if (!canvas || typeof Chart === 'undefined') return;
+      const metricKey = state.selectedMetricKey;
+      const samples = getSelectedMetricHistory();
+      if (!samples.length) return;
+      const colors = getChartColors();
+      const isBoolean = metricKey === 'ac_ok';
+      const rows = samples.map(item => ({
+        label: new Date(timestampMillis(item.createdAt)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        value: isBoolean ? (item.value ? 1 : 0) : Number(item.value),
+        raw: item.value
+      }));
+      const chart = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: rows.map(item => item.label),
+          datasets: [{
+            label: metricKey,
+            data: rows.map(item => item.value),
+            stepped: isBoolean ? 'before' : false,
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16,185,129,.08)',
+            pointRadius: rows.length > 120 ? 0 : 2,
+            pointHoverRadius: 4,
+            borderWidth: 2,
+            fill: true,
+            tension: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { intersect: false, mode: 'nearest' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: context => isBoolean
+                  ? (context.parsed.y === 1 ? ' AC ativo' : ' Em bateria')
+                  : ' ' + formatMetricValue(metricKey, rows[context.dataIndex].raw)
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: colors.text, maxTicksLimit: 8 }, grid: { color: colors.grid } },
+            y: isBoolean ? {
+              min: 0,
+              max: 1,
+              ticks: {
+                stepSize: 1,
+                color: colors.text,
+                callback: value => Number(value) === 1 ? 'AC' : 'Bateria'
+              },
+              grid: { color: colors.grid }
+            } : {
+              ticks: { color: colors.text },
+              grid: { color: colors.grid }
+            }
+          }
+        }
+      });
+      activeCharts.push(chart);
+    }
+    function getSelectedLatest(metricKey) {
+      if (!state.selectedDeviceUid) return null;
+      return state.telemetry.latest[String(state.selectedDeviceUid) + ':' + metricKey] || null;
+    }
+    function isValidMetricValue(metricKey, value) {
+      if (metricKey === 'ac_ok') return typeof value === 'boolean';
+      const number = Number(value);
+      if (!Number.isFinite(number)) return false;
+      if (metricKey === 'temperature_c' || metricKey === 'temp_fundo_c' || metricKey === 'temp_agua_c') return number >= -10 && number <= 100 && number !== -127;
+      if (metricKey === 'humidity_pct' || metricKey === 'water_level_pct' || metricKey === 'battery_pct' || metricKey === 'umid_cama_pct') return number >= 0 && number <= 100;
+      if (metricKey === 'pressure_hpa') return number >= 300 && number <= 1200;
+      if (metricKey === 'amonia_ppm') return number >= 0 && number <= 100;
+      if (metricKey === 'co2_ppm') return number >= 0 && number <= 10000;
+      if (metricKey === 'vazao_lh') return number >= 0 && number <= 5000;
+      return false;
+    }
+    function formatMetricValue(metricKey, value) {
+      if (!isValidMetricValue(metricKey, value)) return 'Sem leitura válida';
+      if (metricKey === 'ac_ok') return value ? 'AC ativo' : 'Em bateria';
+      const units = { temperature_c: '°C', temp_fundo_c: '°C', temp_agua_c: '°C', humidity_pct: '%', water_level_pct: '%', battery_pct: '%', umid_cama_pct: '%', pressure_hpa: ' hPa', amonia_ppm: ' ppm', co2_ppm: ' ppm', vazao_lh: ' L/h' };
+      return Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + (units[metricKey] || '');
+    }
+    function calculateEnergyStats() {
+      const selectedUid = state.selectedDeviceUid, now = Date.now(), cutoff = now - 86400000;
+      const readings = state.telemetry.history.filter(item => item.metricKey === 'ac_ok' && String(item.deviceUid || '') === String(selectedUid || '') && typeof item.value === 'boolean' && timestampMillis(item.createdAt) >= cutoff).sort((a,b) => timestampMillis(a.createdAt) - timestampMillis(b.createdAt));
+      let monitoredMs = 0, acMs = 0, batteryMs = 0, outages = 0, previousState = null;
+      const chartSamples = [];
+      readings.forEach((item,index) => {
+        const start = timestampMillis(item.createdAt), nextStart = index + 1 < readings.length ? timestampMillis(readings[index+1].createdAt) : now;
+        const duration = Math.max(0, Math.min(nextStart, start + 600000, now) - start);
+        if (duration > 0) { monitoredMs += duration; if (item.value) acMs += duration; else batteryMs += duration; }
+        if (item.value === false && previousState === true) outages += 1;
+        previousState = item.value;
+        chartSamples.push({ label: new Date(start).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}), value: item.value ? 1 : 0 });
+      });
+      return { hasData: readings.length > 0 && monitoredMs > 0, uptime: monitoredMs > 0 ? acMs / monitoredMs * 100 : null, outages, batteryMs, chartSamples };
+    }
+    function renderEnergyPanel() {
+      const stats = calculateEnergyStats(), currentAc = getSelectedLatest('ac_ok');
+      return `
+        <section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5">
+          <div class="flex flex-wrap items-start justify-between gap-2"><div><h3 class="font-bold text-sm">Energia AC · últimas 24 horas</h3><p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Estado de alimentação reportado pelo ESP32. Intervalos sem telemetria não são contados como AC nem como bateria.</p></div><span class="text-[10px] font-bold rounded-lg px-2 py-1 bg-slate-100 dark:bg-night-900 text-slate-700 dark:text-slate-200">Histórico amostrado</span></div>
+          <div class="mt-4 grid grid-cols-3 gap-2">
+            <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">Uptime AC</p><p class="mt-1 text-lg sm:text-xl font-extrabold">${stats.hasData ? stats.uptime.toFixed(1).replace('.', ',') + '%' : '—'}</p></div>
+            <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">Quedas</p><p class="mt-1 text-lg sm:text-xl font-extrabold">${stats.hasData ? stats.outages : '—'}</p></div>
+            <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">Em bateria</p><p class="mt-1 text-lg sm:text-xl font-extrabold">${stats.hasData ? formatDuration(stats.batteryMs) : '—'}</p></div>
+          </div>
+          ${stats.hasData ? `<div class="mt-4 h-52"><canvas id="energy-ac-chart" aria-label="Gráfico em degrau da alimentação AC nas últimas 24 horas"></canvas></div>` : `<p class="mt-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300">Ainda não há histórico AC suficiente nas últimas 24 horas para calcular uptime, quedas e tempo em bateria. Nenhum dado foi inventado.</p>`}
+          ${currentAc && isValidMetricValue('ac_ok', currentAc.value) ? `<p class="mt-2 text-[11px] text-slate-600 dark:text-slate-300">Estado atual reportado: ${currentAc.value ? 'AC ativo' : 'em bateria'}.</p>` : ''}
+        </section>`;
+    }
+    function initEnergyChart() {
+      const canvas = document.getElementById('energy-ac-chart');
+      if (!canvas || typeof Chart === 'undefined') return;
+      const stats = calculateEnergyStats(); if (!stats.hasData) return;
+      const colors = getChartColors();
+      const chart = new Chart(canvas.getContext('2d'), {
+        type: 'line', data: { labels: stats.chartSamples.map(item => item.label), datasets: [{ label: 'Alimentação', data: stats.chartSamples.map(item => item.value), stepped: 'before', borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,.10)', pointRadius: 2, pointHoverRadius: 4, borderWidth: 2, fill: true, tension: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { intersect: false, mode: 'nearest' }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => context.parsed.y === 1 ? ' AC ativo' : ' Em bateria' } } }, scales: { x: { ticks: { color: colors.text, maxTicksLimit: 8 }, grid: { color: colors.grid } }, y: { min: 0, max: 1, ticks: { stepSize: 1, color: colors.text, callback: value => Number(value) === 1 ? 'AC' : 'Bateria' }, grid: { color: colors.grid } } } }
+      });
+      activeCharts.push(chart);
+    }
+    function renderTelemetryPanel() {
+      const telemetry = state.telemetry, device = getSelectedDevice(), selectedUid = state.selectedDeviceUid;
+      const lastSeen = device ? timestampMillis(device.lastSeenAt) : 0;
+      const isOffline = !lastSeen || Date.now() - lastSeen > 300000;
+      const mode = device?.mode || null;
+      const labels = { temperature_c:'Temperatura do galpão', humidity_pct:'Umidade do galpão', pressure_hpa:'Pressão atmosférica', water_level_pct:'Nível da água', battery_pct:'Bateria', ac_ok:'Alimentação AC', temp_fundo_c:'Temperatura do fundo', temp_agua_c:'Temperatura da água', amonia_ppm:'Amônia', co2_ppm:'CO₂', umid_cama_pct:'Umidade da cama', vazao_lh:'Vazão de água' };
+      const metricCards = state.allowedMetrics.map(metricKey => {
+        const reading = getSelectedLatest(metricKey), valid = reading && isValidMetricValue(metricKey, reading.value);
+        const sampleTime = reading ? timestampMillis(reading.createdAt) : 0, stale = !sampleTime || Date.now() - sampleTime > 600000;
+        return `<div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3 min-w-0"><p class="text-[11px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">${escapeHtml(labels[metricKey] || metricKey)}</p><p class="mt-1 text-lg font-extrabold break-words ${stale ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white'}">${valid ? escapeHtml(formatMetricValue(metricKey, reading.value)) : 'Sem leitura válida'}</p><p class="mt-1 text-[10px] text-slate-600 dark:text-slate-300">${reading ? (stale ? 'Amostra antiga' : 'Amostra recente') : 'Aguardando amostra'}</p></div>`;
+      }).join('');
+      return `
+        <section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-bold text-sm">Telemetria ESP32</h3><p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Atualização em tempo real pelo Firestore. Sensores sem permissão não são exibidos.</p></div><button onclick="Services.TelemetryService.refreshLatest()" ${telemetry.historyLoading ? 'disabled' : ''} class="text-xs font-bold text-agro-700 dark:text-agro-300 disabled:opacity-50">${telemetry.historyLoading ? 'Atualizando...' : 'Atualizar histórico'}</button></div>
+          ${state.devices.length > 1 ? `<div class="mt-3"><label for="telemetry-device-select" class="block text-xs font-bold mb-1">Galpão / dispositivo</label><select id="telemetry-device-select" onchange="selectTelemetryDevice(this.value)" class="w-full sm:max-w-sm px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm">${state.devices.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedUid ? 'selected' : ''}>${escapeHtml(item.name || item.id)} · ${item.online ? 'ONLINE' : 'OFFLINE'}</option>`).join('')}</select></div>` : ''}
+          ${telemetry.error ? `<p role="alert" class="mt-3 text-xs text-red-600 dark:text-red-300">${escapeHtml(telemetry.error)}</p>` : ''}
+          ${!device ? `<p class="mt-3 rounded-xl bg-slate-50 dark:bg-night-900 p-4 text-sm text-slate-600 dark:text-slate-300">Nenhum ESP32 está cadastrado ou autorizado nesta granja. O cadastro do dispositivo é feito pelo Super Admin.</p>` : `
+            <div class="mt-3 flex flex-wrap items-center gap-2"><span class="rounded-lg px-2 py-1 text-[10px] font-extrabold ${isOffline ? 'bg-red-100 text-red-900 dark:bg-red-400/20 dark:text-red-200' : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200'}">${isOffline ? 'OFFLINE' : 'ONLINE'}</span>${mode === 'test' ? '<span class="rounded-lg px-2 py-1 text-[10px] font-extrabold bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200">MODO TESTE</span>' : ''}${mode === 'sensor' ? '<span class="rounded-lg px-2 py-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200">MODO SENSORES</span>' : ''}<span class="text-xs text-slate-700 dark:text-slate-200">${escapeHtml(device.name || device.id)} · RSSI ${Number.isFinite(Number(device.rssi)) ? Number(device.rssi) + ' dBm' : 'não informado'}</span></div>
+            ${mode === 'test' ? '<p class="mt-2 text-[11px] text-amber-700 dark:text-amber-300">Valores gerados no firmware. O modo TESTE não confirma medições de sensores físicos.</p>' : ''}
+            <div class="mt-3 grid grid-cols-2 lg:grid-cols-3 gap-3">${metricCards || '<p class="col-span-full text-xs text-slate-600 dark:text-slate-300">Nenhuma métrica foi liberada para esta conta.</p>'}</div>
+            <p class="mt-3 text-[11px] text-slate-600 dark:text-slate-300">Último heartbeat: ${lastSeen ? escapeHtml(new Date(lastSeen).toLocaleString('pt-BR')) : 'não recebido'} · UID: ${escapeHtml(device.id)}</p>
+          `}
+        </section>
+        ${renderMetricHistoryPanel()}
+        ${renderEnergyPanel()}`;
     }
 
     // =========================================================================
@@ -1360,28 +1852,46 @@
     // =========================================================================
     function renderAppShell() {
       const navItems = [
-        { id: 'dashboard', label: 'Visao geral', icon: 'layout-dashboard' },
-        { id: 'registro', label: 'Lancamentos', icon: 'clipboard-plus' },
+        { id: 'dashboard', label: 'Visão geral', icon: 'layout-dashboard' },
+        { id: 'registro', label: 'Lançamentos', icon: 'clipboard-plus' },
         { id: 'lotes', label: 'Lotes', icon: 'layers' },
         { id: 'financeiro', label: 'Financeiro', icon: 'trending-up' },
         { id: 'alertas', label: 'Alertas e sensores', icon: 'bell-ring' },
-        { id: 'racao', label: 'Racao', icon: 'wheat' },
-        { id: 'sanitario', label: 'Sanitario', icon: 'shield-check' },
+        { id: 'racao', label: 'Ração', icon: 'wheat' },
+        { id: 'sanitario', label: 'Sanitário', icon: 'shield-check' },
         { id: 'rastreabilidade', label: 'Rastreabilidade', icon: 'qr-code' },
-        { id: 'config', label: 'Configuracoes', icon: 'settings' }
+        { id: 'simulador', label: 'Simulador ROI', icon: 'calculator' },
+        { id: 'config', label: 'Configurações', icon: 'settings' },
+        { id: 'planos', label: 'Planos Beta', icon: 'layers' },
+        ...(state.isAdmin ? [{ id: 'admin', label: 'Super Admin', icon: 'shield-check' }] : [])
       ];
+      const visibleNavItems = navItems.filter(item =>
+        (item.id !== 'financeiro' || state.isAdmin || state.member?.canViewFinancials === true)
+        && (item.id !== 'admin' || state.isAdmin === true)
+      );
       const viewMap = {
-        dashboard: renderDashboard, registro: renderRegistro, lotes: renderLotes,
-        financeiro: renderFinanceiro, alertas: renderAlertas, racao: renderRacao,
-        sanitario: renderSanitario, rastreabilidade: renderRastreabilidade, config: renderConfig
+        dashboard: () => renderDashboard() + (window.GM4?.renderDashboardExtra?.() || ''),
+        registro: () => window.GM4?.renderRegistro?.() || renderRegistro(),
+        lotes: () => window.GM4?.renderLotes?.() || renderLotes(),
+        financeiro: () => window.GM4?.renderFinanceiro?.() || renderFinanceiro(),
+        alertas: () => window.GM4?.renderAlertas?.() || renderAlertas(),
+        racao: () => window.GM4?.renderRacao?.() || renderRacao(),
+        sanitario: () => window.GM4?.renderSanitario?.() || renderSanitario(),
+        rastreabilidade: () => window.GM4?.renderRastreabilidade?.() || renderRastreabilidade(),
+        config: () => window.GM4?.renderConfig?.() || renderConfig(),
+        simulador: () => window.GM4?.renderSimulador?.() || renderDashboard(),
+        planos: () => window.GM4?.renderPlans?.() || renderDashboard(),
+        admin: () => state.isAdmin ? (window.GM4?.renderAdmin?.() || renderDashboard()) : renderDashboard()
       };
+      if (state.route === 'financeiro' && !state.isAdmin && state.member?.canViewFinancials !== true) state.route = 'dashboard';
+      if (state.route === 'admin' && !state.isAdmin) state.route = 'dashboard';
       const renderCurrentView = viewMap[state.route] || renderDashboard;
       return `
         <div class="min-h-screen flex bg-slate-50 dark:bg-night-900">
           ${state.mobileMenuOpen ? `<div onclick="state.mobileMenuOpen=false; renderApp()" class="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"></div>` : ''}
           <aside class="fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white dark:bg-night-950 border-r border-slate-200 dark:border-slate-800/80 flex flex-col transition-transform duration-200 ${state.mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}">
             <div class="p-4 flex items-center gap-3 border-b border-slate-100 dark:border-slate-800/80"><div class="w-9 h-9 rounded-xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center"><i data-lucide="sprout" class="w-5 h-5"></i></div><div class="min-w-0"><p class="font-extrabold text-sm truncate">Granja Modular</p><p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(state.config.granjaNome)}</p></div></div>
-            <nav class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Navegacao principal">${navItems.map(item => `<button onclick="setRoute('${item.id}')" aria-current="${state.route === item.id ? 'page' : 'false'}" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2.5 ${state.route === item.id ? 'bg-agro-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-800'}"><i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i><span class="truncate">${item.label}</span></button>`).join('')}</nav>
+            <nav class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Navegacao principal">${visibleNavItems.map(item => `<button onclick="setRoute('${item.id}')" aria-current="${state.route === item.id ? 'page' : 'false'}" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2.5 ${state.route === item.id ? 'bg-agro-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-800'}"><i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i><span class="truncate">${item.label}</span></button>`).join('')}</nav>
             <div class="p-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold truncate">${escapeHtml(state.user?.name || 'Usuario')}</p><p class="text-[10px] text-slate-500 truncate">${escapeHtml(state.user?.email || '')}</p></div><button onclick="Services.AuthService.logout()" title="Sair da conta" class="p-1.5 rounded-lg text-slate-400 hover:text-red-500"><i data-lucide="log-out" class="w-4 h-4"></i></button></div>
           </aside>
           <div class="flex-1 min-w-0 flex flex-col">
@@ -1389,8 +1899,18 @@
               <div class="flex items-center gap-2"><button onclick="state.mobileMenuOpen=!state.mobileMenuOpen; renderApp()" aria-label="Abrir menu" class="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-night-800"><i data-lucide="menu" class="w-5 h-5"></i></button><span class="text-xs font-semibold text-slate-500">${state.profile ? 'Perfil da granja' : 'Escolha o perfil'}</span><div class="inline-flex bg-slate-100 dark:bg-night-800 p-1 rounded-xl text-[11px] font-bold"><button onclick="setProfile('poedeiras')" aria-pressed="${state.profile === 'poedeiras'}" class="px-2.5 py-1 rounded-lg ${state.profile === 'poedeiras' ? 'bg-amber-500 text-white' : 'text-slate-500 dark:text-slate-400'}">Poedeiras</button><button onclick="setProfile('corte')" aria-pressed="${state.profile === 'corte'}" class="px-2.5 py-1 rounded-lg ${state.profile === 'corte' ? 'bg-agro-600 text-white' : 'text-slate-500 dark:text-slate-400'}">Corte</button></div></div>
               <button onclick="toggleTheme()" aria-label="Alternar tema" class="p-2 rounded-xl bg-slate-100 dark:bg-night-800"><i data-lucide="${state.theme === 'dark' ? 'sun' : 'moon'}" class="w-4 h-4 text-amber-400"></i></button>
             </div></header>
-            <main class="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">${renderCurrentView()}</main>
+            <main class="gm-main-content flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+              ${state.previewOnly ? `<div role="status" class="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100"><strong>PRÉVIA VISUAL · SOMENTE LEITURA</strong><p class="mt-1">Esta sessão não consulta Firebase, não envia alertas, não aciona relés e não salva registros. Os painéis aparecem sem dados reais. Configure Firebase/Worker para habilitar a operação.</p><button onclick="Services.AuthService.logout()" class="mt-2 underline font-bold">Sair da prévia</button></div>` : ''}
+              ${renderCurrentView()}
+            </main>
           </div>
+          <nav class="gm-bottom-nav fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-night-950/95 backdrop-blur px-2 pt-2 lg:hidden" aria-label="Navegação móvel">
+            <button onclick="setRoute('dashboard')" aria-current="${state.route === 'dashboard' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'dashboard' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="home" class="w-5 h-5"></i><span>Início</span></button>
+            <button onclick="setRoute('registro')" aria-current="${state.route === 'registro' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'registro' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="clipboard-plus" class="w-5 h-5"></i><span>Registro</span></button>
+            <button onclick="setRoute('lotes')" aria-current="${state.route === 'lotes' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'lotes' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="layers" class="w-5 h-5"></i><span>Lotes</span></button>
+            <button onclick="setRoute('alertas')" aria-current="${state.route === 'alertas' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'alertas' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="bell-ring" class="w-5 h-5"></i><span>Alertas</span></button>
+            <button onclick="state.mobileMenuOpen=!state.mobileMenuOpen; renderApp()" aria-label="Abrir menu" aria-expanded="${state.mobileMenuOpen}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300"><i data-lucide="menu" class="w-5 h-5"></i><span>Menu</span></button>
+          </nav>
         </div>`;
     }
 
@@ -1400,16 +1920,27 @@
         const root = document.getElementById('app');
         if (!root) return;
 
-        root.innerHTML = state.dataLoading
-          ? `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-sm font-semibold text-slate-500">Carregando dados sincronizados da granja...</p></div>`
-          : state.dataError
-            ? `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-lg rounded-2xl bg-white dark:bg-night-800 border border-red-500/30 p-6"><h1 class="font-bold text-lg">Nao foi possivel carregar os dados</h1><p class="text-sm mt-2 text-slate-500">${escapeHtml(state.dataError)}</p><button onclick="window.location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Tentar novamente</button><button onclick="Services.AuthService.logout()" class="mt-4 ml-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Sair da conta</button></div></div>`
-            : state.user ? renderAppShell() : renderAuth();
+        root.innerHTML = state.route === 'trace' && window.GM4
+          ? window.GM4.renderTrace()
+          : state.dataLoading
+            ? `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-sm font-semibold text-slate-500">Carregando dados sincronizados da granja...</p></div>`
+            : state.dataError
+              ? `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-lg rounded-2xl bg-white dark:bg-night-800 border border-red-500/30 p-6"><h1 class="font-bold text-lg">Não foi possível carregar os dados</h1><p class="text-sm mt-2 text-slate-500">${escapeHtml(state.dataError)}</p><button onclick="window.location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Tentar novamente</button><button onclick="Services.AuthService.logout()" class="mt-4 ml-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Sair da conta</button></div></div>`
+              : state.user ? renderAppShell() : renderAuth();
 
         if (typeof lucide !== 'undefined') lucide.createIcons();
 
         if (state.user) {
           if (state.route === 'financeiro') initFinanceiroCharts();
+          if (state.route === 'dashboard' || state.route === 'alertas') {
+            initMetricHistoryChart();
+            initEnergyChart();
+          }
+        }
+        // Executa pós-render do módulo do Lote 4 inclusive nas chamadas do roteador legado.
+        if (window.GM4) {
+          window.GM4.afterRender?.();
+          if (state.pix?.open) window.GM4.renderPixModal?.();
         }
       } catch (err) {
         console.error('Erro ao renderizar aplicação:', err);
@@ -1422,11 +1953,23 @@
 
     // Inicialização no carregamento da página
     window.addEventListener('DOMContentLoaded', () => {
+      const initialRoute = String(window.location.hash || '#dashboard').replace(/^#/, '').split('/')[0];
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos', 'trace'];
+      if (routes.includes(initialRoute)) state.route = initialRoute;
       applyTheme();
       renderApp();
-      initializeAuth();
-
+      const startWorkspace = () => { window.GM4?.onHashChange(window.location.hash); initializeAuth(); };
+      if (window.__gm4Ready) startWorkspace();
+      else window.addEventListener('gm4-ready', startWorkspace, { once: true });
     });
+    window.addEventListener('hashchange', syncRouteFromHash);
+
+    // API de contexto para o módulo complementar do Lote 4.
+    window.GranjaModular = {
+      state, Services, renderApp, renderTelemetryPanel, parseRecordDate, timestampMillis,
+      formatBRL, escapeHtml, playAlertTone, exportAllJSON, exportAllCSV, clearFarmData
+    };
   </script>
+  <script src="./lot4-ui.js"></script>
 </body>
 </html>
