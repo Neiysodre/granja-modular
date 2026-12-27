@@ -49,6 +49,7 @@ let app = null;
 let auth = null;
 let db = null;
 let activeContext = null;
+let pendingWorkspaceMetadata = null;
 
 if (FIREBASE_READY) {
   app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CFG);
@@ -316,7 +317,7 @@ const AuthBridge = {
         return;
       }
       try {
-        const context = await ensureUserWorkspace(user, user.providerData || {});
+        const context = await ensureUserWorkspace(user, pendingWorkspaceMetadata || {});
         callback(context);
       } catch (error) {
         activeContext = null;
@@ -331,16 +332,27 @@ const AuthBridge = {
     if (!safeText(email) || !password || String(password).length < 6) {
       throw new Error('Informe um e-mail válido e uma senha com pelo menos 6 caracteres.');
     }
-    const credentials = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (name) {
-      await updateProfile(credentials.user, { displayName: safeText(name) });
-    }
     const metadata = {
       name: safeText(name),
       farm_name: safeText(farmName, 'Minha granja'),
       city: safeText(city, 'São Luís - MA')
     };
-    return ensureUserWorkspace(credentials.user, metadata);
+    pendingWorkspaceMetadata = metadata;
+    try {
+      const credentials = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name) {
+        await updateProfile(credentials.user, { displayName: safeText(name) });
+      }
+      return await ensureUserWorkspace(credentials.user, metadata);
+    } finally {
+      pendingWorkspaceMetadata = null;
+    }
+  },
+
+  async ensureUserWorkspace(user = auth && auth.currentUser, metadata = {}) {
+    assertCloudReady();
+    if (!user) throw new Error('Nenhum usuário autenticado para preparar o workspace.');
+    return ensureUserWorkspace(user, metadata);
   },
 
   async signIn(email, password) {
