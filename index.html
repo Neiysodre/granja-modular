@@ -703,59 +703,71 @@
     };
 
     function clearFarmData() {
-      if (telemetryPollingTimer !== null) {
-        clearInterval(telemetryPollingTimer);
-        telemetryPollingTimer = null;
-      }
-      state.lotes = [];
-      state.registros = [];
-      state.farmId = null;
-      state.route = 'dashboard';
-      state.profile = null;
-      state.config = { granjaNome: '', cidade: '' };
-      state.telemetry = { latest: null, loading: false, error: '' };
+      if (telemetryPollingTimer !== null) { clearInterval(telemetryPollingTimer); telemetryPollingTimer = null; }
+      if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
+      state.lotes = []; state.registros = []; state.devices = [];
+      state.member = null; state.isAdmin = false; state.allowedMetrics = [];
+      state.selectedDeviceUid = null; state.farmId = null; state.route = 'dashboard';
+      state.profile = null; state.config = { granjaNome: '', cidade: '' };
+      state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
     }
 
     function startTelemetryPolling() {
       if (telemetryPollingTimer !== null) clearInterval(telemetryPollingTimer);
       telemetryPollingTimer = setInterval(() => {
-        if (state.user && state.farmId) Services.TelemetryService.refreshLatest();
+        if (!state.user || !state.farmId) return;
+        if (Date.now() - lastTelemetryHistoryRefresh > 300000) {
+          Services.DataService.refreshTelemetryHistory();
+        } else if (['dashboard', 'alertas'].includes(state.route)) renderApp();
       }, 60000);
     }
 
-    async function loadUserData(session) {
-      if (!session || !supabaseClient) return;
-      if (state.dataLoading && state.user && state.user.id === session.user.id) return;
-      state.dataLoading = true;
-      state.dataError = '';
+    async function loadUserData(context) {
+      if (!context || !context.user || !context.farmId) {
+        if (context && context.error) throw context.error;
+        throw new Error('Não foi possível identificar a granja vinculada à sessão.');
+      }
+      if (state.dataLoading && state.user && state.user.id === context.user.uid) return;
+      state.dataLoading = true; state.dataError = '';
       state.user = {
-        id: session.user.id,
-        name: (session.user.user_metadata && session.user.user_metadata.name) || session.user.email,
-        email: session.user.email
+        id: context.user.uid,
+        name: context.user.displayName || context.user.email || 'Produtor',
+        email: context.user.email || ''
       };
       renderApp();
       try {
-        await Services.DataService.load(session);
+        await Services.DataService.load(context);
       } catch (error) {
         state.dataLoading = false;
-        state.dataError = error.message || 'Falha ao carregar os dados da granja.';
+        state.dataError = error.message || 'Falha ao carregar os dados da granja no Firebase.';
         renderApp();
       }
     }
 
-    function initializeAuth() {
-      if (!supabaseClient) return;
-      supabaseClient.auth.onAuthStateChange((event, session) => {
-        if (event === 'PASSWORD_RECOVERY') {
-          state.authView = 'nova-senha';
-          state.authError = '';
-          renderApp();
-          return;
-        }
-        if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
-          if (session) {
-            if (state.user && state.user.id === session.user.id && !state.dataError) return;
-            window.setTimeout(() => loadUserData(session), 0);
+    async function initializeAuth() {
+      const params = new URLSearchParams(window.location.search);
+      const actionMode = params.get('mode');
+      const actionCode = params.get('oobCode');
+      if (actionMode === 'resetPassword' && actionCode) {
+        state.authView = 'nova-senha';
+        state.passwordResetCode = actionCode;
+      }
+      if (!window.GranjaCloud || !GranjaCloud.configured) {
+        state.cloudMode = 'demo';
+        renderApp();
+        return;
+      }
+      try {
+        GranjaCloud.AuthBridge.onChange((context) => {
+          if (context && context.error) {
+            state.dataLoading = false;
+            state.dataError = context.error.message || 'Falha na autorização do workspace.';
+            renderApp();
+            return;
+          }
+          if (context) {
+            if (state.user && state.user.id === context.user.uid && state.farmId === context.farmId && !state.dataError) return;
+            loadUserData(context);
           } else {
             clearFarmData();
             state.user = null;
@@ -763,8 +775,23 @@
             state.dataError = '';
             renderApp();
           }
+        }, (error) => {
+          state.dataLoading = false;
+          state.dataError = error.message || 'Falha ao verificar a sessão Firebase.';
+          renderApp();
+        });
+        if (actionMode === 'resetPassword' && actionCode) {
+          try {
+            await GranjaCloud.AuthBridge.verifyPasswordResetCode(actionCode);
+          } catch (_) {
+            state.authError = 'O link de redefinição expirou ou é inválido. Solicite outro e-mail.';
+          }
+          renderApp();
         }
-      });
+      } catch (error) {
+        state.dataError = error.message || 'Não foi possível inicializar o Firebase Authentication.';
+        renderApp();
+      }
     }
 
     function toggleTheme() {
@@ -783,10 +810,27 @@
     }
 
     function setRoute(r) {
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      if (!routes.includes(r)) r = 'dashboard';
       state.route = r;
       state.mobileMenuOpen = false;
+      if (window.location.hash !== '#' + r) window.location.hash = r;
       renderApp();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function syncRouteFromHash() {
+      const route = String(window.location.hash || '#dashboard').replace(/^#/, '').split('/')[0];
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      if (routes.includes(route) && state.route !== route) {
+        state.route = route;
+        state.mobileMenuOpen = false;
+        renderApp();
+      }
+    }
+
+    async function selectTelemetryDevice(uid) {
+      await Services.TelemetryService.selectDevice(uid);
     }
 
     async function setProfile(profile) {
@@ -1614,11 +1658,14 @@
 
     // Inicialização no carregamento da página
     window.addEventListener('DOMContentLoaded', () => {
+      const initialRoute = String(window.location.hash || '#dashboard').replace(/^#/, '').split('/')[0];
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      if (routes.includes(initialRoute)) state.route = initialRoute;
       applyTheme();
       renderApp();
       initializeAuth();
-
     });
+    window.addEventListener('hashchange', syncRouteFromHash);
   </script>
 </body>
 </html>
