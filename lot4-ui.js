@@ -8,7 +8,10 @@
     const compressed = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
     if (typeof DecompressionStream !== 'function') throw new Error('Este navegador não oferece suporte à descompactação do módulo.');
     const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const source = await new Response(stream).text();
+    const rawSource = await new Response(stream).text();
+    const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
+    if (!rawSource.includes(exportNeedle)) throw new Error('Ponto de extensão do editor de lotes não encontrado.');
+    const source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     try { await import(moduleUrl); } finally { URL.revokeObjectURL(moduleUrl); }
     window.__gm4Ready = true;
@@ -19,5 +22,6 @@
     console.error('[Granja Modular] Falha ao carregar módulo do Lote 4:', error);
     window.GranjaModular?.Services?.NotificationService?.toast?.('Falha ao carregar telas do Lote 4: ' + error.message, 'error');
     window.dispatchEvent(new CustomEvent('gm4-error', { detail: error }));
+    window.dispatchEvent(new Event('gm4-ready'));
   }
 })();
