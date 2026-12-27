@@ -714,11 +714,24 @@
 
     function startTelemetryPolling() {
       if (telemetryPollingTimer !== null) clearInterval(telemetryPollingTimer);
-      telemetryPollingTimer = setInterval(() => {
+      telemetryPollingTimer = setInterval(async () => {
         if (!state.user || !state.farmId) return;
+        const requestedFarmId = state.farmId;
+        try {
+          const devices = await GranjaCloud.SensorBridge.listFarmDevices(requestedFarmId);
+          if (state.farmId !== requestedFarmId) return;
+          state.devices = devices;
+          if (!devices.some(device => device.id === state.selectedDeviceUid)) {
+            state.selectedDeviceUid = devices[0]?.id || null;
+          }
+        } catch (error) {
+          state.telemetry.error = error.message || 'Falha ao atualizar o estado dos dispositivos.';
+        }
         if (Date.now() - lastTelemetryHistoryRefresh > 300000) {
-          Services.DataService.refreshTelemetryHistory();
-        } else if (['dashboard', 'alertas'].includes(state.route)) renderApp();
+          await Services.DataService.refreshTelemetryHistory();
+        } else if (['dashboard', 'alertas'].includes(state.route)) {
+          renderApp();
+        }
       }, 60000);
     }
 
@@ -1290,7 +1303,7 @@
         const start = timestampMillis(item.createdAt), nextStart = index + 1 < readings.length ? timestampMillis(readings[index+1].createdAt) : now;
         const duration = Math.max(0, Math.min(nextStart, start + 600000, now) - start);
         if (duration > 0) { monitoredMs += duration; if (item.value) acMs += duration; else batteryMs += duration; }
-        if (item.value === false && previousState !== false) outages += 1;
+        if (item.value === false && previousState === true) outages += 1;
         previousState = item.value;
         chartSamples.push({ label: new Date(start).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}), value: item.value ? 1 : 0 });
       });
