@@ -1068,7 +1068,7 @@ const TraceBridge = {
       profile: safeText(flock.perfil),
       lineage: safeText(flock.linhagem),
       startDate: safeText(flock.entrada),
-      endDate: safeText(flock.closedAt || options.endDate),
+      endDate: safeText(options.endDate || (flock.closedAt && typeof flock.closedAt.toDate === 'function' ? flock.closedAt.toDate().toISOString().slice(0, 10) : '')),
       initialBirds: Number.isFinite(Number(flock.avesIniciais)) ? Number(flock.avesIniciais) : null,
       currentBirds: Number.isFinite(Number(flock.avesAtuais)) ? Number(flock.avesAtuais) : null,
       status: safeText(flock.status, 'informado pelo produtor'),
