@@ -642,7 +642,16 @@
           GranjaCloud.SensorBridge.listFarmDevices(farmId).catch(() => [])
         ]);
         state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true;
-        state.allowedMetrics = state.isAdmin ? [...GranjaCloud.ALL_METRICS] : (Array.isArray(member.allowedMetrics) ? member.allowedMetrics.filter(key => GranjaCloud.ALL_METRICS.includes(key)) : []);
+        const farmAllowedMetrics = Array.isArray(context.farm?.farmAllowedMetrics)
+          ? context.farm.farmAllowedMetrics
+          : [];
+        state.allowedMetrics = state.isAdmin
+          ? [...GranjaCloud.ALL_METRICS]
+          : (Array.isArray(member.allowedMetrics)
+            ? member.allowedMetrics.filter(key =>
+                GranjaCloud.ALL_METRICS.includes(key) && farmAllowedMetrics.includes(key)
+              )
+            : []);
         state.devices = devices;
         state.selectedDeviceUid = devices.some(device => device.id === state.selectedDeviceUid) ? state.selectedDeviceUid : (devices[0]?.id || null);
         const general = settings.general || {};
