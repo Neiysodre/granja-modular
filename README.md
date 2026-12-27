@@ -116,7 +116,11 @@ O módulo operacional está integrado na branch `feat/arquitetura-zero-cartao`:
 - **Configurações e Super Admin:** CEP, busca de cidade/coordenadas, clima Open-Meteo, estado do Worker, administração de usuários/granjas/dispositivos, permissões de sensores/financeiro/relés, auditoria e exportação JSON.
 - **Planos Beta:** telas demonstrativas e Pix sandbox local; o modal não gera QR Pix real, não cobra e não altera assinatura.
 
-### Configuração necessária antes de operação real
+#### Prévia pública da interface
+
+Quando o Firebase ainda estiver com os valores de exemplo, a tela de login oferece **Abrir prévia visual (somente leitura)**. Essa sessão permite navegar pelo Dashboard, Registros, Lotes, Financeiro, Alertas, Ração, Sanitário, Rastreabilidade, Configurações e Planos para avaliar o layout, mas não carrega dados, não gera telemetria, não envia alertas, não aciona relés e não salva alterações. O formulário de login continua desabilitado até configurar o Firebase Web real.
+
+## Configuração necessária antes de operação real
 
 1. Preencha `firebase-config.js` com os valores públicos do Firebase Web App e ative os provedores de Authentication usados pela aplicação. Autorize o domínio onde o site será hospedado.
 2. Publique `firebase/firestore.rules` e `firebase/firestore.indexes.json` no projeto Firebase. Teste as regras com contas owner, operator, administrador e dispositivo; em especial, confirme a interseção das métricas de membro/granja.
