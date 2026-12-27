@@ -502,7 +502,7 @@ async function handleRequest(request, env) {
         cloudinary: !!(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET),
         ntfy: !!env.NTFY_TOPIC,
         discord: !!env.DISCORD_WEBHOOK_URL,
-        whatsapp: !!(env.WA_PHONE_NUMBER_ID && env.WA_ACCESS_TOKEN),
+        whatsapp: !!(env.WA_PHONE_NUMBER_ID && env.WA_ACCESS_TOKEN && env.WA_TO),
         cronMonitor: !!(env.FIREBASE_PROJECT_ID && env.GOOGLE_SA_EMAIL && env.GOOGLE_SA_PRIVATE_KEY)
       }
     }, 200);
