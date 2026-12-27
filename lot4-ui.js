@@ -12,8 +12,8 @@
     const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
     if (!rawSource.includes(exportNeedle)) throw new Error('Ponto de extensão do editor de lotes não encontrado.');
     let source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
-    const financeGuardOld = "function renderSimulador(){\\n    const f=getFinancialData();";
-    const financeGuardNew = "function renderSimulador(){\\n    if(!authorizedFinance())return `<p class=\\"p-6\\">Seu perfil não possui permissão para ver o simulador financeiro.</p>`;\\n    const f=getFinancialData();";
+    const financeGuardOld = "function renderSimulador(){\n    const f=getFinancialData();";
+    const financeGuardNew = "function renderSimulador(){\n    if(!authorizedFinance())return `<p class=\"p-6\">Seu perfil não possui permissão para ver o simulador financeiro.</p>`;\n    const f=getFinancialData();";
     if (!source.includes(financeGuardOld)) throw new Error('Proteção do simulador financeiro não pôde ser aplicada.');
     source = source.replace(financeGuardOld, financeGuardNew);
     const closedBalanceOld = " · Saldo registrado: ${brl(f.realizedBalance||0)}";
