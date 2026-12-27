@@ -587,7 +587,8 @@ void addSensorWrite(
   bool history,
   long historyBucket
 ) {
-  String documentId = sample.key;
+  // Prefixo UID evita colisões quando duas placas publicam a mesma métrica na granja.
+  String documentId = String(DEVICE_UID) + "_" + sample.key;
   if (history) documentId += "_" + String(historyBucket);
 
   JsonObject write = writes.add<JsonObject>();
@@ -729,6 +730,10 @@ void loop() {
   }
 
   if (!clockReady) synchronizeClock();
+  if (!clockReady) {
+    delay(250);
+    return;
+  }
 
   const bool configRetryDue = !configAttempted
     || (!deviceConfigLoaded && millis() - lastConfigRefreshMs >= 30000UL)
