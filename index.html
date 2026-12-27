@@ -725,6 +725,128 @@
       #gm-ambient-layer { transition: none !important; }
     }
 
+
+    /* Sistema central de acentos e superfícies adaptáveis. Os RGBs permitem rgba() sem depender de color-mix(). */
+    @property --gm-accent { syntax:"<color>"; inherits:true; initial-value:#047857; }
+    @property --gm-accent-2 { syntax:"<color>"; inherits:true; initial-value:#0f766e; }
+    @property --gm-ambient-1 { syntax:"<color>"; inherits:true; initial-value:#047857; }
+    @property --gm-ambient-2 { syntax:"<color>"; inherits:true; initial-value:#0f766e; }
+    @property --gm-ambient-3 { syntax:"<color>"; inherits:true; initial-value:#f59e0b; }
+    :root {
+      --gm-accent:#047857;
+      --gm-accent-rgb:4,120,87;
+      --gm-accent-2:#0f766e;
+      --gm-accent-2-rgb:15,118,110;
+      --gm-accent-soft:rgba(4,120,87,.13);
+      --gm-accent-border:rgba(4,120,87,.38);
+      --gm-accent-text:#ffffff;
+      --gm-accent-link:#047857;
+      --gm-accent-hover:#065f46;
+      --gm-surface-tint:rgba(4,120,87,.025);
+      --gm-glow:rgba(245,158,11,.18);
+      --gm-ambient-1:#047857;
+      --gm-ambient-2:#0f766e;
+      --gm-ambient-3:#f59e0b;
+      --gm-ambient-1-rgb:4,120,87;
+      --gm-ambient-2-rgb:15,118,110;
+      --gm-ambient-3-rgb:245,158,11;
+      --gm-ambient-opacity:.065;
+      transition:--gm-accent .55s ease,--gm-accent-2 .55s ease,--gm-ambient-1 .8s ease,--gm-ambient-2 .8s ease,--gm-ambient-3 .8s ease;
+      scrollbar-color:var(--gm-accent-border) transparent;
+    }
+    html.dark { --gm-ambient-opacity:.14; }
+    html:not(.dark) { --gm-ambient-opacity:.065; }
+    #gm-ambient-layer {
+      background-image:
+        radial-gradient(ellipse at 5% 8%,rgba(var(--gm-ambient-1-rgb,4,120,87),.42) 0%,rgba(var(--gm-ambient-1-rgb,4,120,87),0) 57%),
+        radial-gradient(ellipse at 96% 16%,rgba(var(--gm-ambient-2-rgb,15,118,110),.38) 0%,rgba(var(--gm-ambient-2-rgb,15,118,110),0) 54%),
+        radial-gradient(ellipse at 52% 105%,rgba(var(--gm-ambient-3-rgb,245,158,11),.28) 0%,rgba(var(--gm-ambient-3-rgb,245,158,11),0) 48%);
+      opacity:var(--gm-ambient-opacity,.065);
+      transition:opacity .45s ease;
+    }
+    /* Destaques genéricos agro passam a acompanhar a paleta; cores semânticas (red/amber/emerald) permanecem intocadas. */
+    #app [class~="bg-agro-600"] { background-color:var(--gm-accent)!important; color:var(--gm-accent-text)!important; border-color:var(--gm-accent-border); }
+    #app [class~="hover:bg-agro-700"]:hover { background-color:var(--gm-accent-hover)!important; }
+    #app [class~="hover:bg-agro-500"]:hover { background-color:var(--gm-accent-soft)!important; }
+    #app [class~="text-agro-500"],
+    #app [class~="text-agro-600"],
+    #app [class~="text-agro-700"],
+    #app [class~="dark:text-agro-300"],
+    #app [class~="dark:text-agro-400"] { color:var(--gm-accent-link)!important; }
+    #app [class~="bg-agro-500/10"],
+    #app [class~="bg-agro-500/30"] { background-color:var(--gm-accent-soft)!important; }
+    #app [class~="border-agro-200"] { border-color:var(--gm-accent-border)!important; }
+    #app [class~="ring-agro-500"] { --tw-ring-color:var(--gm-accent)!important; }
+    #app [class~="accent-agro-600"] { accent-color:var(--gm-accent)!important; }
+    #app .bg-gradient-to-br.from-agro-500.to-emerald-700 {
+      background-image:linear-gradient(to bottom right,var(--gm-accent),var(--gm-accent-2))!important;
+    }
+    #app .gm-bottom-nav button[aria-current="page"] { background-color:var(--gm-accent-soft)!important; }
+    #app header.sticky,
+    #modal-root [role="dialog"]:not(.weather-modal) > header,
+    #modal-root [role="dialog"]:not(.weather-modal) > footer {
+      background-image:linear-gradient(var(--gm-surface-tint),var(--gm-surface-tint));
+    }
+    #app .gm-main-content [class~="rounded-2xl"][class~="border"][class~="bg-white"] {
+      background-image:linear-gradient(var(--gm-surface-tint),var(--gm-surface-tint));
+    }
+    #app .gm-main-content [class~="rounded-lg"][class~="bg-slate-100"][class~="text-slate-700"],
+    .dark #app .gm-main-content [class~="rounded-lg"][class~="bg-night-900"][class~="text-slate-200"] {
+      border:1px solid var(--gm-accent-border);
+      background-color:var(--gm-accent-soft);
+    }
+    button:focus-visible:not(.weather-widget),
+    a:focus-visible:not(.weather-widget),
+    input:focus-visible:not([type="checkbox"]):not([type="radio"]),
+    select:focus-visible,
+    textarea:focus-visible {
+      outline-color:var(--gm-accent)!important;
+    }
+    #app :focus-visible:not(.weather-widget *):not(.weather-modal *) {
+      outline-color:var(--gm-accent)!important;
+    }
+    #app input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+    #app select:focus-visible,
+    #app textarea:focus-visible {
+      border-color:var(--gm-accent)!important;
+      box-shadow:0 0 0 3px var(--gm-accent-soft);
+    }
+    ::selection { background:var(--gm-accent-soft); color:inherit; }
+    body::selection { background:var(--gm-accent-soft)!important; }
+    ::-webkit-scrollbar-thumb { background:var(--gm-accent-border); }
+    ::-webkit-scrollbar-thumb:hover { background:var(--gm-accent); }
+    @media (hover:hover) {
+      #app [class~="bg-agro-600"]:hover,
+      #app [class~="hover:bg-agro-700"]:hover,
+      #app [class~="hover:bg-agro-500"]:hover {
+        box-shadow:0 0 0 1px var(--gm-accent-border),0 8px 22px var(--gm-glow);
+      }
+      #app .gm-main-content [class~="rounded-2xl"][class~="border"][class~="bg-white"]:hover {
+        border-color:var(--gm-accent-border);
+        box-shadow:0 8px 28px var(--gm-glow);
+      }
+    }
+    #modal-root [role="dialog"].gm-image-palette-ready:not(.weather-modal) {
+      border-color:rgba(var(--gm-preview-dominant-rgb,var(--gm-accent-rgb)),.72)!important;
+      background-image:
+        radial-gradient(ellipse at 5% 0%,rgba(var(--gm-preview-dominant-rgb,var(--gm-accent-rgb)),.16),transparent 58%),
+        radial-gradient(ellipse at 100% 100%,rgba(var(--gm-preview-secondary-rgb,var(--gm-accent-2-rgb)),.13),transparent 52%);
+      box-shadow:0 0 0 1px rgba(var(--gm-preview-dominant-rgb,var(--gm-accent-rgb)),.22),0 28px 80px rgba(var(--gm-preview-dominant-rgb,var(--gm-accent-rgb)),.24);
+      transition:border-color .5s ease,box-shadow .5s ease,background-image .5s ease;
+    }
+    #modal-root .gm-image-palette-backdrop {
+      background-image:
+        radial-gradient(ellipse at 48% 48%,rgba(var(--gm-preview-dominant-rgb,var(--gm-accent-rgb)),.24),transparent 68%),
+        radial-gradient(ellipse at 85% 12%,rgba(var(--gm-preview-secondary-rgb,var(--gm-accent-2-rgb)),.18),transparent 56%);
+      transition:background-image .5s ease;
+    }
+    @media (prefers-reduced-motion:reduce) {
+      :root { transition:none!important; }
+      #gm-ambient-layer,
+      #modal-root [role="dialog"].gm-image-palette-ready:not(.weather-modal),
+      #modal-root .gm-image-palette-backdrop { transition:none!important; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
@@ -745,7 +867,20 @@
     // =========================================================================
     let activeCharts = [];
     let ambientColorsEnabled = true;
-    try { ambientColorsEnabled = localStorage.getItem('gm_ambient_colors') !== 'false'; } catch (_) {}
+    let gmColorMode = 'auto';
+    let gmCustomAccent = '#0ea5e9';
+    let gmAmbientIntensity = 'subtle';
+    try {
+      const savedMode = localStorage.getItem('gm_color_mode');
+      if (['auto','ocean','solar','aurora','terracotta','forest','graphite','custom'].includes(savedMode)) gmColorMode = savedMode;
+      const savedAccent = localStorage.getItem('gm_custom_accent');
+      if (/^#[0-9a-f]{6}$/i.test(savedAccent || '')) gmCustomAccent = savedAccent.toLowerCase();
+      const savedIntensity = localStorage.getItem('gm_ambient_intensity');
+      if (['off','subtle','vibrant'].includes(savedIntensity)) gmAmbientIntensity = savedIntensity;
+      ambientColorsEnabled = localStorage.getItem('gm_ambient_colors') !== 'false';
+      if (!ambientColorsEnabled) gmAmbientIntensity = 'off';
+      else if (gmAmbientIntensity === 'off') ambientColorsEnabled = false;
+    } catch (_) {}
     // Supabase permanece temporariamente apenas para anexos legados durante a transição.
     const SUPABASE_CONFIG = window.GRANJA_SUPABASE_CONFIG || {};
     const supabaseClient = window.supabase && SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey
@@ -762,104 +897,440 @@
     }
 
 
+    const GM_COLOR_PALETTES = {
+      ocean: {
+        dark: { accent:'#22d3ee', accent2:'#3b82f6', ambient:['#0e7490','#1d4ed8','#2dd4bf'] },
+        light: { accent:'#0e7490', accent2:'#1d4ed8', ambient:['#cffafe','#dbeafe','#67e8f9'] }
+      },
+      solar: {
+        dark: { accent:'#fbbf24', accent2:'#f97316', ambient:['#b45309','#c2410c','#fde68a'] },
+        light: { accent:'#a16207', accent2:'#c2410c', ambient:['#fef3c7','#ffedd5','#fde68a'] }
+      },
+      aurora: {
+        dark: { accent:'#c4b5fd', accent2:'#e879f9', ambient:['#6d28d9','#a21caf','#818cf8'] },
+        light: { accent:'#6d28d9', accent2:'#a21caf', ambient:['#ede9fe','#fae8ff','#c4b5fd'] }
+      },
+      terracotta: {
+        dark: { accent:'#fdba74', accent2:'#fb7185', ambient:['#9a3412','#c2410c','#fcd34d'] },
+        light: { accent:'#9a3412', accent2:'#be123c', ambient:['#ffedd5','#ffe4e6','#fdba74'] }
+      },
+      forest: {
+        dark: { accent:'#34d399', accent2:'#2dd4bf', ambient:['#047857','#0f766e','#a3e635'] },
+        light: { accent:'#047857', accent2:'#0f766e', ambient:['#d1fae5','#ccfbf1','#bef264'] }
+      },
+      graphite: {
+        dark: { accent:'#cbd5e1', accent2:'#94a3b8', ambient:['#475569','#334155','#64748b'] },
+        light: { accent:'#475569', accent2:'#64748b', ambient:['#e2e8f0','#cbd5e1','#94a3b8'] }
+      }
+    };
+
+    const GM_AUTO_PALETTES = {
+      dawn: {
+        dark: { accent:'#fdba74', accent2:'#38bdf8', ambient:['#c2410c','#0369a1','#fbbf24'] },
+        light: { accent:'#c2410c', accent2:'#0369a1', ambient:['#ffedd5','#e0f2fe','#fde68a'] }
+      },
+      clearDay: {
+        dark: { accent:'#22d3ee', accent2:'#38bdf8', ambient:['#0e7490','#0369a1','#fbbf24'] },
+        light: { accent:'#0e7490', accent2:'#0369a1', ambient:['#cffafe','#dbeafe','#fef3c7'] }
+      },
+      sunset: {
+        dark: { accent:'#fb7185', accent2:'#f97316', ambient:['#be123c','#c2410c','#a78bfa'] },
+        light: { accent:'#be123c', accent2:'#c2410c', ambient:['#ffe4e6','#ffedd5','#ede9fe'] }
+      },
+      cloudy: {
+        dark: { accent:'#94a3b8', accent2:'#64748b', ambient:['#475569','#64748b','#cbd5e1'] },
+        light: { accent:'#475569', accent2:'#64748b', ambient:['#e2e8f0','#cbd5e1','#f1f5f9'] }
+      },
+      rain: {
+        dark: { accent:'#60a5fa', accent2:'#818cf8', ambient:['#1d4ed8','#164e63','#4338ca'] },
+        light: { accent:'#1d4ed8', accent2:'#4338ca', ambient:['#dbeafe','#cffafe','#e0e7ff'] }
+      },
+      clearNight: {
+        dark: { accent:'#a5b4fc', accent2:'#2dd4bf', ambient:['#312e81','#1e40af','#0f766e'] },
+        light: { accent:'#4338ca', accent2:'#0f766e', ambient:['#e0e7ff','#cffafe','#d1fae5'] }
+      }
+    };
+
+    const GM_AUTO_ROUTE_PALETTES = {
+      lotes: {
+        dark: { accent:'#34d399', accent2:'#2dd4bf', ambient:['#047857','#0f766e','#a3e635'] },
+        light: { accent:'#047857', accent2:'#0f766e', ambient:['#d1fae5','#ccfbf1','#bef264'] }
+      },
+      manejo: {
+        dark: { accent:'#5eead4', accent2:'#86efac', ambient:['#0f766e','#065f46','#a7f3d0'] },
+        light: { accent:'#0f766e', accent2:'#166534', ambient:['#ccfbf1','#dcfce7','#a7f3d0'] }
+      },
+      despesas: {
+        dark: { accent:'#fbbf24', accent2:'#fb7185', ambient:['#b45309','#be123c','#f97316'] },
+        light: { accent:'#92400e', accent2:'#be123c', ambient:['#fef3c7','#ffe4e6','#fdba74'] }
+      },
+      vendas: {
+        dark: { accent:'#60a5fa', accent2:'#34d399', ambient:['#1d4ed8','#047857','#22d3ee'] },
+        light: { accent:'#1d4ed8', accent2:'#047857', ambient:['#dbeafe','#d1fae5','#cffafe'] }
+      },
+      sensors: {
+        dark: { accent:'#22d3ee', accent2:'#818cf8', ambient:['#0e7490','#4338ca','#67e8f9'] },
+        light: { accent:'#0e7490', accent2:'#4338ca', ambient:['#cffafe','#e0e7ff','#bae6fd'] }
+      },
+      config: {
+        dark: { accent:'#c4b5fd', accent2:'#94a3b8', ambient:['#6d28d9','#475569','#a5b4fc'] },
+        light: { accent:'#6d28d9', accent2:'#475569', ambient:['#ede9fe','#e2e8f0','#c7d2fe'] }
+      },
+      financeiro: {
+        dark: { accent:'#c4b5fd', accent2:'#fbbf24', ambient:['#6d28d9','#b45309','#a78bfa'] },
+        light: { accent:'#6d28d9', accent2:'#92400e', ambient:['#ede9fe','#fef3c7','#ddd6fe'] }
+      },
+      feed: {
+        dark: { accent:'#fdba74', accent2:'#a3e635', ambient:['#9a3412','#4d7c0f','#fde68a'] },
+        light: { accent:'#9a3412', accent2:'#4d7c0f', ambient:['#ffedd5','#ecfccb','#fde68a'] }
+      },
+      sanitary: {
+        dark: { accent:'#5eead4', accent2:'#a7f3d0', ambient:['#0f766e','#065f46','#99f6e4'] },
+        light: { accent:'#0f766e', accent2:'#166534', ambient:['#ccfbf1','#dcfce7','#a7f3d0'] }
+      }
+    };
+
+    function hexToRgb(hex) {
+      const value = String(hex || '').replace('#','').trim();
+      if (!/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return { r:14, g:165, b:233 };
+      const full = value.length === 3 ? value.split('').map(char => char + char).join('') : value;
+      return { r:parseInt(full.slice(0,2),16), g:parseInt(full.slice(2,4),16), b:parseInt(full.slice(4,6),16) };
+    }
+
+    function rgbToHex(rgb) {
+      return '#' + [rgb.r,rgb.g,rgb.b].map(value => Math.max(0,Math.min(255,Math.round(value))).toString(16).padStart(2,'0')).join('');
+    }
+
+    function mixHex(first, second, amount) {
+      const a = hexToRgb(first), b = hexToRgb(second), t = Math.max(0,Math.min(1,amount));
+      return rgbToHex({ r:a.r+(b.r-a.r)*t, g:a.g+(b.g-a.g)*t, b:a.b+(b.b-a.b)*t });
+    }
+
+    function relativeLuminance(hex) {
+      const rgb = hexToRgb(hex);
+      const linear = [rgb.r,rgb.g,rgb.b].map(value => {
+        const channel = value / 255;
+        return channel <= .04045 ? channel / 12.92 : Math.pow((channel + .055) / 1.055, 2.4);
+      });
+      return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+    }
+
+    function contrastRatio(first, second) {
+      const values = [relativeLuminance(first),relativeLuminance(second)].sort((a,b) => b-a);
+      return (values[0] + .05) / (values[1] + .05);
+    }
+
+    function pickAccentText(hex) {
+      const white = '#ffffff', dark = '#0b1120';
+      return contrastRatio(hex,white) >= contrastRatio(hex,dark) ? white : dark;
+    }
+
+    function accessibleAccentLink(hex, isDark) {
+      const surface = isDark ? '#0b1120' : '#f8fafc';
+      if (contrastRatio(hex,surface) >= 4.5) return hex;
+      const target = isDark ? '#ffffff' : '#0b1120';
+      for (let step=1; step<=32; step++) {
+        const candidate = mixHex(hex,target,step/32);
+        if (contrastRatio(candidate,surface) >= 4.5) return candidate;
+      }
+      return target;
+    }
+
+    function getAutomaticPalette(isDark) {
+      const theme = isDark ? 'dark' : 'light';
+      const route = state.route || 'dashboard';
+      let routeKey = '';
+      if (route === 'dashboard') {
+        const weather = state.weather || {};
+        const code = toFiniteOrNull(weather.weatherCode);
+        const hour = new Date().getHours();
+        let condition = 'clear';
+        if (code !== null) condition = getWeatherCondition(code).kind;
+        if (condition === 'rain' || condition === 'storm') routeKey = 'rain';
+        else if (condition === 'cloudy' || condition === 'fog') routeKey = 'cloudy';
+        else if (hour >= 5 && hour < 10) routeKey = 'dawn';
+        else if (hour >= 16 && hour < 19) routeKey = 'sunset';
+        else if (hour >= 19 || hour < 5) routeKey = 'clearNight';
+        else routeKey = 'clearDay';
+        return GM_AUTO_PALETTES[routeKey][theme];
+      }
+      if (route === 'lotes') routeKey = 'lotes';
+      else if (route === 'registro') {
+        const tab = String(state.registroTab || 'manejo').toLowerCase();
+        routeKey = tab === 'despesas' ? 'despesas' : tab === 'vendas' ? 'vendas' : 'manejo';
+      } else if (route === 'alertas' || route === 'trace') routeKey = 'sensors';
+      else if (route === 'financeiro') routeKey = 'financeiro';
+      else if (route === 'racao') routeKey = 'feed';
+      else if (route === 'sanitario') routeKey = 'sanitary';
+      else if (route === 'rastreabilidade') routeKey = 'sensors';
+      else routeKey = 'config';
+      return (GM_AUTO_ROUTE_PALETTES[routeKey] || GM_AUTO_ROUTE_PALETTES.config)[theme];
+    }
+
+    function getCustomPalette(isDark) {
+      const accent = gmCustomAccent;
+      const secondary = mixHex(accent,isDark ? '#60a5fa' : '#334155',.34);
+      return {
+        accent:accent,
+        accent2:secondary,
+        ambient:isDark
+          ? [mixHex(accent,'#0b1120',.38),mixHex(secondary,'#0b1120',.35),mixHex(accent,'#ffffff',.2)]
+          : [mixHex(accent,'#ffffff',.82),mixHex(secondary,'#ffffff',.78),mixHex(accent,'#0b1120',.18)]
+      };
+    }
+
+    function syncColorControls() {
+      const mode = document.getElementById('gm-color-mode');
+      const custom = document.getElementById('gm-custom-color');
+      const intensity = document.getElementById('gm-ambient-intensity');
+      const toggle = document.getElementById('gm-ambient-toggle');
+      const status = document.getElementById('gm-ambient-status');
+      if (mode) mode.value = gmColorMode;
+      if (custom) custom.value = gmCustomAccent;
+      if (intensity) intensity.value = gmAmbientIntensity;
+      if (toggle) toggle.checked = ambientColorsEnabled;
+      if (status) status.textContent = ambientColorsEnabled ? 'Ativado' : 'Desativado';
+    }
+
     function setAmbientColorsEnabled(enabled) {
       ambientColorsEnabled = enabled === true;
-      try { localStorage.setItem('gm_ambient_colors', ambientColorsEnabled ? 'true' : 'false'); } catch (_) {}
-      const status = document.getElementById('gm-ambient-status');
-      if (status) status.textContent = ambientColorsEnabled ? 'Ativado' : 'Desativado';
-      updateAmbientTheme();
+      if (!ambientColorsEnabled) gmAmbientIntensity = 'off';
+      else if (gmAmbientIntensity === 'off') gmAmbientIntensity = 'subtle';
+      try {
+        localStorage.setItem('gm_ambient_colors', ambientColorsEnabled ? 'true' : 'false');
+        localStorage.setItem('gm_ambient_intensity', gmAmbientIntensity);
+      } catch (_) {}
+      syncColorControls();
+      applyColorSystem();
+    }
+
+    function setAmbientIntensity(value) {
+      if (!['off','subtle','vibrant'].includes(value)) return;
+      gmAmbientIntensity = value;
+      ambientColorsEnabled = value !== 'off';
+      try {
+        localStorage.setItem('gm_ambient_intensity',gmAmbientIntensity);
+        localStorage.setItem('gm_ambient_colors',ambientColorsEnabled ? 'true' : 'false');
+      } catch (_) {}
+      syncColorControls();
+      applyColorSystem();
+    }
+
+    function setColorMode(value) {
+      if (!['auto','ocean','solar','aurora','terracotta','forest','graphite','custom'].includes(value)) return;
+      gmColorMode = value;
+      try { localStorage.setItem('gm_color_mode',gmColorMode); } catch (_) {}
+      syncColorControls();
+      applyColorSystem();
+    }
+
+    function setCustomAccent(value) {
+      if (!/^#[0-9a-f]{6}$/i.test(String(value || ''))) return;
+      gmCustomAccent = value.toLowerCase();
+      gmColorMode = 'custom';
+      try {
+        localStorage.setItem('gm_custom_accent',gmCustomAccent);
+        localStorage.setItem('gm_color_mode',gmColorMode);
+      } catch (_) {}
+      syncColorControls();
+      applyColorSystem();
+    }
+
+    function restoreColorDefaults() {
+      gmColorMode = 'auto';
+      gmCustomAccent = '#0ea5e9';
+      gmAmbientIntensity = 'subtle';
+      ambientColorsEnabled = true;
+      try {
+        localStorage.setItem('gm_color_mode','auto');
+        localStorage.setItem('gm_custom_accent','#0ea5e9');
+        localStorage.setItem('gm_ambient_intensity','subtle');
+        localStorage.setItem('gm_ambient_colors','true');
+      } catch (_) {}
+      syncColorControls();
+      applyColorSystem();
+    }
+
+    function renderColorSettingsPanel() {
+      const options = [
+        ['auto','Automático (Dinâmico)'],
+        ['ocean','Oceano / Ciano'],
+        ['solar','Solar / Âmbar'],
+        ['aurora','Aurora / Violeta'],
+        ['terracotta','Terracota / Campo'],
+        ['forest','Floresta / Esmeralda'],
+        ['graphite','Grafite / Neutro'],
+        ['custom','Personalizada']
+      ];
+      return '<section id="gm-color-settings" class="mx-auto mt-5 w-full max-w-5xl rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-sm dark:border-slate-700 dark:bg-night-800/90 sm:p-5">' +
+        '<div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="text-base font-extrabold">Cores e Ambiente</h3><p class="mt-1 max-w-2xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">Escolha uma identidade visual ou deixe o sistema adaptar as cores ao clima, ao horário e ao módulo aberto. A preferência fica salva neste navegador.</p></div><span class="gm-color-preview h-9 w-20 shrink-0 rounded-xl border border-slate-200 dark:border-slate-600" aria-hidden="true"></span></div>' +
+        '<div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">' +
+          '<div class="min-w-0"><label for="gm-color-mode" class="mb-1.5 block text-xs font-bold">Modo / paleta</label><select id="gm-color-mode" onchange="setColorMode(this.value)" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 dark:border-slate-600 dark:bg-night-900 dark:text-slate-100">' +
+            options.map(option => '<option value="' + option[0] + '"' + (gmColorMode === option[0] ? ' selected' : '') + '>' + option[1] + '</option>').join('') +
+          '</select></div>' +
+          '<div class="min-w-0"><label for="gm-custom-color" class="mb-1.5 block text-xs font-bold">Cor personalizada (Accent livre)</label><div class="flex min-h-11 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-night-900"><input id="gm-custom-color" type="color" value="' + gmCustomAccent + '" aria-label="Escolher cor personalizada" onchange="setCustomAccent(this.value)" class="h-8 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0" /><span class="min-w-0 flex-1 text-xs text-slate-600 dark:text-slate-300">Os tons auxiliares e o contraste do texto são calculados automaticamente.</span></div></div>' +
+          '<div class="min-w-0"><label for="gm-ambient-intensity" class="mb-1.5 block text-xs font-bold">Intensidade do efeito ambiente</label><select id="gm-ambient-intensity" onchange="setAmbientIntensity(this.value)" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 dark:border-slate-600 dark:bg-night-900 dark:text-slate-100"><option value="off"' + (gmAmbientIntensity === 'off' ? ' selected' : '') + '>Desligado</option><option value="subtle"' + (gmAmbientIntensity === 'subtle' ? ' selected' : '') + '>Sutil</option><option value="vibrant"' + (gmAmbientIntensity === 'vibrant' ? ' selected' : '') + '>Vibrante</option></select></div>' +
+          '<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-night-900"><label for="gm-ambient-toggle" class="inline-flex min-h-10 cursor-pointer items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200"><input id="gm-ambient-toggle" type="checkbox" class="h-5 w-5" aria-label="Ativar ou desativar a camada de ambiente" onchange="setAmbientColorsEnabled(this.checked)" ' + (ambientColorsEnabled ? 'checked' : '') + ' /><span>Camada de ambiente</span><span id="gm-ambient-status" class="font-semibold text-slate-500 dark:text-slate-400">' + (ambientColorsEnabled ? 'Ativado' : 'Desativado') + '</span></label><button type="button" onclick="restoreColorDefaults()" class="min-h-10 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-night-800">Restaurar padrão</button></div>' +
+        '</div><p class="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">No modo Automático, o Dashboard considera clima e hora local; as demais telas usam a identidade do módulo e da sub-aba. Cores de lucro, prejuízo, erros e alarmes continuam semânticas.</p>' +
+      '</section>';
+    }
+
+    function applyColorSystem() {
+      const html = document.documentElement;
+      const isDark = html.classList.contains('dark');
+      const theme = isDark ? 'dark' : 'light';
+      let palette;
+      if (gmColorMode === 'auto') palette = getAutomaticPalette(isDark);
+      else if (gmColorMode === 'custom') palette = getCustomPalette(isDark);
+      else palette = (GM_COLOR_PALETTES[gmColorMode] || GM_COLOR_PALETTES.forest)[theme];
+
+      const weather = state.weather || {};
+      const temp = toFiniteOrNull(weather.temp);
+      const humidity = toFiniteOrNull(weather.umid);
+      let ambient3 = palette.ambient[2];
+      let itu = toFiniteOrNull(weather.itu);
+      if (itu === null && temp !== null && temp >= -10 && temp <= 60 && humidity !== null && humidity >= 0 && humidity <= 100) {
+        itu = 0.8 * temp + (humidity / 100) * (temp - 14.4) + 46.4;
+      }
+      if (itu !== null && Number.isFinite(itu) && itu >= 0 && itu <= 120) {
+        if (itu > 84) ambient3 = isDark ? '#e11d48' : '#be123c';
+        else if (itu > 80) ambient3 = isDark ? '#fb923c' : '#c2410c';
+        else if (itu <= 74) ambient3 = isDark ? '#34d399' : '#047857';
+        else ambient3 = isDark ? '#22d3ee' : '#0e7490';
+      }
+
+      const accent = palette.accent;
+      const accent2 = palette.accent2;
+      const accentRgb = hexToRgb(accent);
+      const accent2Rgb = hexToRgb(accent2);
+      const ambient1Rgb = hexToRgb(palette.ambient[0]);
+      const ambient2Rgb = hexToRgb(palette.ambient[1]);
+      const ambient3Rgb = hexToRgb(ambient3);
+      const buttonText = pickAccentText(accent);
+      const linkText = accessibleAccentLink(accent,isDark);
+      const hoverColor = mixHex(accent,buttonText === '#ffffff' ? '#ffffff' : '#000000',.12);
+      const intensity = ambientColorsEnabled ? gmAmbientIntensity : 'off';
+      const opacity = intensity === 'off' ? '0' : intensity === 'vibrant' ? (isDark ? '.24' : '.13') : (isDark ? '.14' : '.065');
+      const glowStrength = intensity === 'off' ? 0 : intensity === 'vibrant' ? .34 : .18;
+
+      html.style.setProperty('--gm-accent',accent);
+      html.style.setProperty('--gm-accent-rgb',[accentRgb.r,accentRgb.g,accentRgb.b].join(','));
+      html.style.setProperty('--gm-accent-2',accent2);
+      html.style.setProperty('--gm-accent-2-rgb',[accent2Rgb.r,accent2Rgb.g,accent2Rgb.b].join(','));
+      html.style.setProperty('--gm-accent-soft','rgba(' + [accentRgb.r,accentRgb.g,accentRgb.b].join(',') + ',.13)');
+      html.style.setProperty('--gm-accent-border','rgba(' + [accentRgb.r,accentRgb.g,accentRgb.b].join(',') + ',.38)');
+      html.style.setProperty('--gm-accent-text',buttonText);
+      html.style.setProperty('--gm-accent-link',linkText);
+      html.style.setProperty('--gm-accent-hover',hoverColor);
+      html.style.setProperty('--gm-surface-tint','rgba(' + [accentRgb.r,accentRgb.g,accentRgb.b].join(',') + (isDark ? ',.045)' : ',.025)'));
+      html.style.setProperty('--gm-glow','rgba(' + [ambient3Rgb.r,ambient3Rgb.g,ambient3Rgb.b].join(',') + ',' + glowStrength + ')');
+      html.style.setProperty('--gm-ambient-1',palette.ambient[0]);
+      html.style.setProperty('--gm-ambient-2',palette.ambient[1]);
+      html.style.setProperty('--gm-ambient-3',ambient3);
+      html.style.setProperty('--gm-ambient-1-rgb',[ambient1Rgb.r,ambient1Rgb.g,ambient1Rgb.b].join(','));
+      html.style.setProperty('--gm-ambient-2-rgb',[ambient2Rgb.r,ambient2Rgb.g,ambient2Rgb.b].join(','));
+      html.style.setProperty('--gm-ambient-3-rgb',[ambient3Rgb.r,ambient3Rgb.g,ambient3Rgb.b].join(','));
+      html.style.setProperty('--gm-ambient-opacity',opacity);
+      html.dataset.gmColorMode = gmColorMode;
+      html.dataset.gmAmbient = intensity;
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) themeMeta.setAttribute('content',accent);
+      const preview = document.querySelector('#gm-color-settings .gm-color-preview');
+      if (preview) preview.style.background = 'linear-gradient(120deg,' + accent + ',' + accent2 + ')';
     }
 
     function updateAmbientTheme() {
-      const html = document.documentElement;
-      const layer = document.getElementById('gm-ambient-layer');
-      if (!layer) return;
+      applyColorSystem();
+    }
 
-      if (!ambientColorsEnabled) {
-        html.style.setProperty('--gm-ambient-opacity', '0');
-        html.dataset.gmAmbient = 'off';
-        return;
-      }
+    let gmImagePaletteObserver = null;
+    const gmImagePaletteSources = new WeakMap();
 
-      const isDark = html.classList.contains('dark');
-      const weather = state.weather || {};
-      const route = state.route || 'dashboard';
-      let key = 'default';
+    function extractImagePalette(imageUrl, modal) {
+      if (!imageUrl || !modal || typeof Image === 'undefined') return;
+      try {
+        const loader = new Image();
+        loader.crossOrigin = 'anonymous';
+        loader.decoding = 'async';
+        loader.onload = function() {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 24;
+            canvas.height = 24;
+            const context = canvas.getContext('2d', { willReadFrequently:true });
+            if (!context) return;
+            context.drawImage(loader,0,0,24,24);
+            const pixels = context.getImageData(0,0,24,24).data;
+            const bins = Object.create(null);
+            for (let index=0; index<pixels.length; index+=4) {
+              const alpha = pixels[index+3];
+              if (alpha < 40) continue;
+              const r=pixels[index], g=pixels[index+1], b=pixels[index+2];
+              const key=[Math.floor(r/32),Math.floor(g/32),Math.floor(b/32)].join(',');
+              if (!bins[key]) bins[key]={count:0,r:0,g:0,b:0};
+              bins[key].count++;
+              bins[key].r+=r; bins[key].g+=g; bins[key].b+=b;
+            }
+            const colors = Object.keys(bins).map(key => {
+              const item=bins[key];
+              return { count:item.count, color:rgbToHex({r:item.r/item.count,g:item.g/item.count,b:item.b/item.count}) };
+            }).sort((a,b) => b.count-a.count);
+            if (!colors.length) return;
+            const dominant=colors[0].color;
+            const dominantRgb=hexToRgb(dominant);
+            let secondaryItem=colors.find(item => {
+              const rgb=hexToRgb(item.color);
+              const distance=Math.abs(rgb.r-dominantRgb.r)+Math.abs(rgb.g-dominantRgb.g)+Math.abs(rgb.b-dominantRgb.b);
+              return distance > 105;
+            }) || colors[1] || colors[0];
+            const secondary=secondaryItem.color;
+            const secondaryRgb=hexToRgb(secondary);
+            modal.style.setProperty('--gm-preview-dominant-rgb',[dominantRgb.r,dominantRgb.g,dominantRgb.b].join(','));
+            modal.style.setProperty('--gm-preview-secondary-rgb',[secondaryRgb.r,secondaryRgb.g,secondaryRgb.b].join(','));
+            modal.style.setProperty('--gm-preview-dominant',dominant);
+            modal.style.setProperty('--gm-preview-secondary',secondary);
+            modal.classList.add('gm-image-palette-ready');
+            const parent=modal.parentElement;
+            const modalRoot=document.getElementById('modal-root');
+            if (parent && parent !== modalRoot && getComputedStyle(parent).position === 'fixed') {
+              parent.style.setProperty('--gm-preview-dominant-rgb',[dominantRgb.r,dominantRgb.g,dominantRgb.b].join(','));
+              parent.style.setProperty('--gm-preview-secondary-rgb',[secondaryRgb.r,secondaryRgb.g,secondaryRgb.b].join(','));
+              parent.classList.add('gm-image-palette-backdrop');
+            }
+          } catch (_) {
+            /* CORS, canvas bloqueado ou imagem incompatível: mantém a paleta ativa sem ruído no console. */
+          }
+        };
+        loader.onerror = function() {};
+        loader.src = imageUrl;
+      } catch (_) {}
+    }
 
-      if (route === 'dashboard') {
-        const code = toFiniteOrNull(weather.weatherCode);
-        const temperature = toFiniteOrNull(weather.temp);
-        if (code !== null && temperature !== null) {
-          const condition = getWeatherCondition(code);
-          const isDay = toFiniteOrNull(weather.isDay) !== null
-            ? Number(weather.isDay) === 1
-            : true;
-          if (condition.kind === 'clear') key = isDay ? 'clearDay' : 'clearNight';
-          else if (condition.kind === 'rain' || condition.kind === 'storm') key = 'rain';
-          else key = 'cloudy';
-        }
-      } else if (route === 'lotes') {
-        key = 'lotes';
-      } else if (route === 'registro') {
-        key = state.registroTab === 'despesas'
-          ? 'registroExpenses'
-          : state.registroTab === 'vendas' ? 'registroSales' : 'registroManejo';
-      } else if (route === 'config') {
-        key = 'config';
-      } else if (route === 'financeiro') {
-        key = 'financeiro';
-      } else if (route === 'alertas') {
-        key = 'alertas';
-      }
+    function inspectPreviewImage(image) {
+      if (!image || image.tagName !== 'IMG') return;
+      const modal = image.closest('#modal-root [role="dialog"]:not(.weather-modal), #app [role="dialog"]:not(.weather-modal)');
+      if (!modal || modal.classList.contains('weather-modal')) return;
+      const imageUrl = image.currentSrc || image.src || image.getAttribute('src');
+      if (!imageUrl || gmImagePaletteSources.get(image) === imageUrl) return;
+      gmImagePaletteSources.set(image,imageUrl);
+      extractImagePalette(imageUrl,modal);
+    }
 
-      const palettes = {
-        dark: {
-          default: ['#0f766e', '#059669', '#f59e0b'],
-          clearDay: ['#d97706', '#059669', '#fbbf24'],
-          cloudy: ['#64748b', '#0f766e', '#94a3b8'],
-          rain: ['#0f766e', '#4338ca', '#38bdf8'],
-          clearNight: ['#312e81', '#047857', '#818cf8'],
-          lotes: ['#059669', '#0f766e', '#34d399'],
-          registroManejo: ['#059669', '#0f766e', '#34d399'],
-          registroExpenses: ['#b45309', '#be123c', '#f59e0b'],
-          registroSales: ['#059669', '#0891b2', '#34d399'],
-          config: ['#475569', '#64748b', '#94a3b8'],
-          financeiro: ['#0f766e', '#b45309', '#f59e0b'],
-          alertas: ['#475569', '#0f766e', '#f59e0b']
-        },
-        light: {
-          default: ['#6ee7b7', '#67e8f9', '#fcd34d'],
-          clearDay: ['#fcd34d', '#6ee7b7', '#fbbf24'],
-          cloudy: ['#cbd5e1', '#94a3b8', '#64748b'],
-          rain: ['#5eead4', '#a5b4fc', '#38bdf8'],
-          clearNight: ['#a5b4fc', '#6ee7b7', '#818cf8'],
-          lotes: ['#6ee7b7', '#99f6e4', '#34d399'],
-          registroManejo: ['#6ee7b7', '#99f6e4', '#34d399'],
-          registroExpenses: ['#fde68a', '#fecdd3', '#f59e0b'],
-          registroSales: ['#6ee7b7', '#a5f3fc', '#34d399'],
-          config: ['#cbd5e1', '#e2e8f0', '#94a3b8'],
-          financeiro: ['#99f6e4', '#fde68a', '#fbbf24'],
-          alertas: ['#cbd5e1', '#99f6e4', '#fbbf24']
-        }
+    function setupImagePaletteObserver() {
+      if (gmImagePaletteObserver || typeof MutationObserver !== 'function' || !document.body) return;
+      const scan = node => {
+        if (!node || node.nodeType !== 1) return;
+        if (node.tagName === 'IMG') inspectPreviewImage(node);
+        if (node.querySelectorAll) node.querySelectorAll('img').forEach(inspectPreviewImage);
       };
-
-      const selected = (palettes[isDark ? 'dark' : 'light'][key] || palettes[isDark ? 'dark' : 'light'].default);
-      let accent = selected[2];
-
-      // ITU externo já disponível no state: altera apenas a luz ambiente, nunca os cartões ou alertas.
-      const temp = toFiniteOrNull(weather.temp);
-      const humidity = toFiniteOrNull(weather.umid);
-      if (temp !== null && temp >= -10 && temp <= 60 && humidity !== null && humidity >= 0 && humidity <= 100) {
-        const itu = 0.8 * temp + (humidity / 100) * (temp - 14.4) + 46.4;
-        if (itu > 84) accent = isDark ? '#fb7185' : '#fda4af';
-        else if (itu > 80) accent = isDark ? '#f59e0b' : '#fbbf24';
-      }
-
-      html.style.setProperty('--gm-ambient-1', selected[0]);
-      html.style.setProperty('--gm-ambient-2', selected[1]);
-      html.style.setProperty('--gm-ambient-accent', accent);
-      html.style.setProperty('--gm-ambient-opacity', isDark ? '.14' : '.065');
-      html.dataset.gmAmbient = key;
+      gmImagePaletteObserver = new MutationObserver(records => {
+        records.forEach(record => {
+          if (record.type === 'attributes' && record.target.tagName === 'IMG') inspectPreviewImage(record.target);
+          (record.addedNodes || []).forEach(scan);
+        });
+      });
+      gmImagePaletteObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+      document.querySelectorAll('#modal-root [role="dialog"] img, #app [role="dialog"] img').forEach(inspectPreviewImage);
     }
 
     const weatherCache = new Map();
@@ -2940,16 +3411,6 @@
       return `
         <div class="space-y-5 animate-view max-w-5xl mx-auto">
           <div><h2 class="text-xl sm:text-2xl font-extrabold">Configuracoes da granja</h2><p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Nome, cidade para consulta meteorologica e exportacao dos dados salvos.</p></div>
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 dark:border-slate-700 dark:bg-night-800/85">
-            <div class="min-w-0">
-              <p class="text-xs font-extrabold">Cores dinâmicas de ambiente</p>
-              <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Adapta suavemente o fundo ao clima e à tela atual.</p>
-            </div>
-            <label for="gm-ambient-toggle" class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-              <input id="gm-ambient-toggle" type="checkbox" class="h-5 w-5 accent-agro-600" aria-label="Ativar ou desativar as cores dinâmicas de ambiente" onchange="setAmbientColorsEnabled(this.checked)" ${ambientColorsEnabled ? 'checked' : ''} />
-              <span id="gm-ambient-status">${ambientColorsEnabled ? 'Ativado' : 'Desativado'}</span>
-            </label>
-          </div>
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onsubmit="event.preventDefault(); saveConfigForm()" class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3.5">
               <h3 class="font-bold text-sm">Identificacao e localizacao</h3>
@@ -3025,6 +3486,7 @@
             <main class="gm-main-content flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
               ${state.previewOnly ? `<div role="status" class="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100"><strong>PRÉVIA VISUAL · SOMENTE LEITURA</strong><p class="mt-1">Esta sessão não consulta Firebase, não envia alertas, não aciona relés e não salva registros. Os painéis aparecem sem dados reais. Configure Firebase/Worker para habilitar a operação.</p><button onclick="Services.AuthService.logout()" class="mt-2 underline font-bold">Sair da prévia</button></div>` : ''}
               ${renderCurrentView()}
+              ${state.route === 'config' ? renderColorSettingsPanel() : ''}
             </main>
           </div>
           <nav class="gm-bottom-nav fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-night-950/95 backdrop-blur px-2 pt-2 lg:hidden" aria-label="Navegação móvel">
@@ -3083,6 +3545,7 @@
       if (routes.includes(initialRoute)) state.route = initialRoute;
       applyTheme();
       renderApp();
+      setupImagePaletteObserver();
       const startWorkspace = () => { window.GM4?.onHashChange(window.location.hash); initializeAuth(); };
       if (window.__gm4Ready) startWorkspace();
       else window.addEventListener('gm4-ready', startWorkspace, { once: true });
