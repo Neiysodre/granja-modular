@@ -94,7 +94,7 @@ O `index.html` existente foi preservado como base visual e passou a carregar `cl
 
 O arquivo `firebase-config.js` está presente com valores de exemplo para evitar uma referência quebrada e permitir que a aplicação abra em **Modo Demo**. Substitua seus campos pelos valores públicos do Firebase Web App para habilitar o acesso; não coloque tokens privados, senhas ou chaves de Service Account nele. O arquivo `firebase-config.example.js` continua como modelo.
 
-O Dashboard agora recebe `sensor_latest` por `onSnapshot`, exibe somente as métricas liberadas em `member.allowedMetrics` (ou todas para Super Admin), distingue `MODO TESTE`, calcula `ONLINE/OFFLINE` com base no heartbeat e permite escolher a placa quando mais de um ESP32 estiver cadastrado. O painel Energia AC utiliza as amostras booleanas de `ac_ok` nas últimas 24 horas, sem inferir AC ou bateria em intervalos sem telemetria.
+O Dashboard agora recebe `sensor_latest` por `onSnapshot`, exibe somente a interseção das métricas liberadas em `member.allowedMetrics` e `farmAllowedMetrics` (ou todas para Super Admin), distingue `MODO TESTE`, calcula `ONLINE/OFFLINE` com base no heartbeat e permite escolher a placa quando mais de um ESP32 estiver cadastrado. O drill-down permite selecionar uma métrica e visualizar suas amostras das últimas 24 horas no dispositivo escolhido. O painel Energia AC utiliza as amostras booleanas de `ac_ok` nas últimas 24 horas, sem inferir AC ou bateria em intervalos sem telemetria.
 
 A navegação inferior mobile e o hash routing foram adicionados. O resumo financeiro do Dashboard e o acesso à rota Financeiro são ocultados para membros sem `canViewFinancials`. A restrição das abas internas de despesas/vendas e das demais projeções financeiras será concluída no Lote 4.
 
