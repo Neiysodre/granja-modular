@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <math.h>
 #include <time.h>
 #include "secrets.h"
@@ -7,6 +8,18 @@
 const char* FUNCTION_URL = "https://wzlihvajegjghotcxast.supabase.co/functions/v1/ingest-telemetry";
 const char* READING_MODE = "test";
 const unsigned long SEND_INTERVAL_MS = 60000UL;
+static const char SUPABASE_ROOT_CA[] = R"PEM(-----BEGIN CERTIFICATE-----
+MIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYDVQQGEwJV
+UzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJv
+b3QgUjQwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAwWjBHMQswCQYDVQQGEwJVUzEi
+MCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJvb3Qg
+UjQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATzdHOnaItgrkO4NcWBMHtLSZ37wWHO5t5GvWvV
+YRg1rkDdc/eJkTBa6zzuhXyiQHY7qca4R9gq55KRanPpsXI5nymfopjTX15YhmUPoYRlBtHc
+i8nHc8iMai/lxKvRHYqjQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0G
+A1UdDgQWBBSATNbrdP9JNqPV2Py1PsVq8JQdjDAKBggqhkjOPQQDAwNpADBmAjEA6ED/g94D
+9J+uHXqnLrmvT/aDHQ4thQEd0dlq7A/Cr8deVl5c1RxYIigL9zC2L7F8AjEA8GE8p/SgguMh
+1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD
+-----END CERTIFICATE-----)PEM";
 
 unsigned long lastSentAt = 0;
 bool sentFirstReading = false;
@@ -52,9 +65,10 @@ String makeTestPayload() {
 void sendTelemetry() {
   if (!connectWiFi()) return;
 
+  WiFiClientSecure secureClient;
+  secureClient.setCACert(SUPABASE_ROOT_CA);
   HTTPClient http;
-  http.useBuiltinCACertBundle();
-  if (!http.begin(FUNCTION_URL)) {
+  if (!http.begin(secureClient, FUNCTION_URL)) {
     Serial.println("Não foi possível iniciar a conexão HTTPS.");
     return;
   }
