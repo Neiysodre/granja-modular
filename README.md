@@ -7,18 +7,38 @@ Interface web estática para gestão de pequenas granjas, hospedada no GitHub Pa
 1. Crie um projeto Supabase e execute `supabase/schema.sql` no **SQL Editor**.
 2. Em **Project Settings → API**, copie a Project URL e a chave pública `anon`/publishable para `supabase-config.js` (`url` e `anonKey`).
 3. Em **Authentication → URL Configuration**, adicione o endereço publicado no GitHub Pages como Site URL e Redirect URL. Para teste local, adicione também `http://localhost:8000/**`.
-4. Publique `index.html` e `supabase-config.js` no GitHub Pages. Faça login/cadastro pelo site; o Supabase pode exigir confirmação de e-mail antes do primeiro acesso.
+4. Publique os arquivos no GitHub Pages. Faça login/cadastro pelo site; o Supabase pode exigir confirmação de e-mail antes do primeiro acesso.
 
 A chave `anon` é pública e pode ficar no frontend porque as tabelas têm Row Level Security (RLS). **Nunca** coloque uma chave `service_role` ou outro segredo no repositório ou no navegador. Não desative RLS.
 
-Cadastros criam uma granja e associação do usuário via função `create_my_farm`; consultas e gravações ficam isoladas pela associação da conta à granja. Lotes, lançamentos, perfil de produção e configurações passam a ser compartilhados entre dispositivos após a conexão. A URL e a chave pública do projeto fornecidas foram configuradas em `supabase-config.js`; ainda é necessário executar `supabase/schema.sql` no SQL Editor e configurar os redirects de autenticação antes de testar o cadastro e a persistência.
+Cadastros criam uma granja e associação do usuário via função `create_my_farm`; consultas e gravações ficam isoladas pela associação da conta à granja. Lotes, lançamentos, perfil de produção e configurações passam a ser compartilhados entre dispositivos após a conexão. A URL e a chave pública deste projeto estão em `supabase-config.js`.
 
-## Integrações ainda não conectadas
+## Anexos privados
 
-O dashboard usa os lançamentos e lotes salvos; o clima é consultado ao vivo pela API pública Open-Meteo quando uma cidade está configurada. O resumo financeiro é uma diferença de vendas e despesas registradas, não lucro contábil.
+Anexos usam o bucket privado `farm-attachments` do Supabase Storage. Para configurar uma instalação, execute `supabase/storage.sql` no SQL Editor do mesmo projeto, mesmo que `schema.sql` já tenha sido aplicado. Cada arquivo é limitado a 10 MB e a imagens JPEG/PNG/WebP/HEIC/HEIF ou PDF; políticas RLS restringem upload, leitura e remoção por granja. O SQL do bucket já foi aplicado no projeto conectado; o teste autenticado de upload e download ainda precisa ser confirmado.
 
-Anexos usam o bucket privado `farm-attachments` do Supabase Storage; execute `supabase/storage.sql` no SQL Editor do mesmo projeto Supabase para criar o bucket e as políticas de acesso por granja. Este passo é necessário mesmo para quem já executou `supabase/schema.sql`. Cada arquivo é limitado a 10 MB e a imagens JPEG/PNG/WebP/HEIC/HEIF ou PDF. Os arquivos só podem ser enviados para lançamentos da granja do usuário e são baixados por chamadas autenticadas.
+## ESP32-WROOM — primeira fase de telemetria
 
-Funções sem dados ou serviços reais foram removidas ou identificadas como indisponíveis: sensores e acionamento ESP32, alertas externos, calendário sanitário, comparação de ração, rastreabilidade/certificação e pagamentos. Não há valores de sensores, preços, tarefas ou pagamentos fictícios. Para habilitá-las, será necessário escolher e configurar as respectivas fontes/serviços antes de implementar a integração.
+A primeira fase usa o ESP32 físico para enviar um pacote HTTPS por minuto. Os valores de temperatura/umidade do DHT22, pressão do BMP280 e nível da caixa d'água são gerados no firmware de teste; o painel identifica `MODO TESTE` e não os apresenta como medições físicas confirmadas. O nível da água é representado em porcentagem (0–100).
 
-O conteúdo é hospedado no GitHub Pages. A autenticação e os dados estão no Supabase; o bucket de anexos exige executar `supabase/storage.sql` no SQL Editor do mesmo projeto. O roteiro Gemini pode orientar integrações futuras, mas ESP32, notificações, Pix e PWA/offline ainda exigem hardware, provedores e/ou configuração que não estão ativos neste site.
+1. Execute `supabase/telemetry.sql` no SQL Editor do projeto. A tabela é somente leitura para membros da granja; inserções passam pela Edge Function.
+2. Descubra o ID da granja no SQL Editor com `select id, name from public.farms;`.
+3. Instale/execute o Supabase CLI e faça login (`npx supabase login`). Configure os segredos da função sem compartilhá-los:
+
+   ```powershell
+   $farmId = "COLE_O_UUID_DA_GRANJA"
+   $token = node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   Write-Output $token
+   npx supabase secrets set "DEVICE_FARM_ID=$farmId" "DEVICE_ID=granja-wroom-01" "DEVICE_TOKEN=$token" "TELEMETRY_MODE=test" --project-ref wzlihvajegjghotcxast
+   ```
+
+   Copie o token exibido apenas para o arquivo local do firmware e para os segredos do Supabase. Não o envie em mensagens nem o versiona.
+4. Publique a função: `npx supabase functions deploy ingest-telemetry --project-ref wzlihvajegjghotcxast`. `supabase/config.toml` desativa a verificação JWT padrão para esta função; a função valida `x-device-token` e grava com `SUPABASE_SERVICE_ROLE_KEY` somente no ambiente seguro do Supabase.
+5. Copie `esp32/secrets.example.h` para `esp32/secrets.h` e preencha SSID/senha do Wi-Fi, chave pública publishable e o mesmo token. `secrets.h` está no `.gitignore`. Abra `esp32/granja_modular_telemetry_test.ino` no Arduino IDE com Arduino-ESP32 3.x, compile e grave no ESP32. O firmware verifica HTTPS usando o pacote de certificados raiz integrado, sem desativar TLS.
+6. Após os pacotes chegarem, o painel atualiza a cada minuto e sinaliza ausência de telemetria após cinco minutos. Para usar sensores físicos depois, atualize o firmware e altere `TELEMETRY_MODE` para `sensor`; o sistema identifica o modo declarado, mas não valida fisicamente o sensor.
+
+## Outras integrações
+
+O dashboard usa lançamentos/lotes salvos e consulta o clima pela API pública Open-Meteo quando uma cidade está configurada. O resumo financeiro é a diferença de vendas e despesas registradas, não lucro contábil. Alertas externos, relés, calendário sanitário, comparação de ração, rastreabilidade/certificação, pagamentos Pix e PWA/offline ainda não estão conectados a serviços/dados reais.
+
+O conteúdo é hospedado no GitHub Pages. A autenticação e os dados estão no Supabase; o bucket de anexos foi configurado no projeto conectado, mas o teste autenticado de ponta a ponta ainda não foi confirmado. A telemetria ESP32 tem firmware de teste e endpoint preparados, mas exige aplicar `supabase/telemetry.sql`, publicar a Edge Function e configurar segredos antes de receber pacotes. Alertas externos, relés, Pix e PWA/offline continuam sem provedores/configuração ativos.
