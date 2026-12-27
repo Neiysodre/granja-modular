@@ -260,6 +260,62 @@
       border-radius: .85rem;
       transition: background-color .18s ease, border-color .18s ease;
     }
+    #modal-root .gm-ui-modal-backdrop:not(#weather-modal-host *) {
+      position: fixed;
+      z-index: 80;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(1rem + env(safe-area-inset-bottom));
+      background: rgba(2,6,23,.64);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    #modal-root .gm-ui-modal-panel:not(.weather-modal):not(.weather-modal *) {
+      display: flex;
+      width: min(100%, 60rem);
+      max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem));
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid rgba(148,163,184,.28);
+      border-radius: 1.3rem;
+      background: #fff;
+      color: #0f172a;
+      box-shadow: 0 28px 80px rgba(2,6,23,.28);
+    }
+    .dark #modal-root .gm-ui-modal-panel:not(.weather-modal):not(.weather-modal *) {
+      border-color: rgba(100,116,139,.42);
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    #modal-root .gm-ui-modal-header,
+    #modal-root .gm-ui-modal-footer { flex: 0 0 auto; }
+    #modal-root .gm-ui-modal-header {
+      position: sticky;
+      z-index: 3;
+      top: 0;
+      border-bottom: 1px solid rgba(148,163,184,.22);
+      background: rgba(255,255,255,.94);
+      backdrop-filter: blur(12px);
+    }
+    #modal-root .gm-ui-modal-body {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 1rem;
+    }
+    #modal-root .gm-ui-modal-footer {
+      position: sticky;
+      z-index: 3;
+      bottom: 0;
+      border-top: 1px solid rgba(148,163,184,.22);
+      background: rgba(255,255,255,.94);
+    }
+    .dark #modal-root .gm-ui-modal-header,
+    .dark #modal-root .gm-ui-modal-footer {
+      border-color: rgba(71,85,105,.55);
+      background: rgba(15,23,42,.94);
+    }
 
     /* Cartões já existentes no Dashboard, Lotes, Registro, Financeiro e telemetria. */
     #app :not(.weather-widget):not(.weather-widget *)[class~="bg-white"][class~="rounded-2xl"][class~="border"],
@@ -461,6 +517,10 @@
       min-height: 11rem;
       height: clamp(11rem, 21vw, 16rem);
     }
+    #app .gm-main-content [class~="h-56"] {
+      min-height: 12rem;
+      height: clamp(12rem, 23vw, 17rem);
+    }
 
     /* Modais gerais no portal: a janela meteorológica fica explicitamente excluída. */
     #modal-root [role="dialog"]:not(.weather-modal) {
@@ -543,6 +603,7 @@
       }
       #app .gm-main-content [class~="h-64"] { height: clamp(12rem, 58vw, 15rem); }
       #app .gm-main-content [class~="h-52"] { height: clamp(10.75rem, 52vw, 13rem); }
+      #app .gm-main-content [class~="h-56"] { height: clamp(11.5rem, 52vw, 14rem); }
       #app table:not(.weather-widget *) {
         display: block;
         max-width: 100%;
@@ -570,6 +631,7 @@
       }
       #app .gm-main-content [class~="h-64"] { height: 16rem; }
       #app .gm-main-content [class~="h-52"] { height: 14rem; }
+      #app .gm-main-content [class~="h-56"] { height: 14rem; }
       #modal-root [role="dialog"]:not(.weather-modal) {
         width: min(calc(100vw - 3rem), 42rem);
         max-width: min(calc(100vw - 3rem), 42rem);
@@ -582,6 +644,7 @@
       }
       #app .gm-bottom-nav { display: none; }
       #app .gm-main-content [class~="h-64"] { height: clamp(15rem, 20vw, 19rem); }
+      #app .gm-main-content [class~="h-56"] { height: clamp(14rem, 18vw, 17rem); }
     }
     @media (min-width: 1280px) {
       #app .gm-main-content { max-width: 90rem; }
