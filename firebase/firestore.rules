@@ -251,7 +251,8 @@ service cloud.firestore {
       match /sensor_history/{readingId} {
         allow read: if isAdmin()
           || (isFarmMember(farmId)
-            && resource.data.metricKey in memberData(farmId).get('allowedMetrics', []));
+            && resource.data.metricKey in memberData(farmId).get('allowedMetrics', [])
+            && resource.data.metricKey in farmData(farmId).get('farmAllowedMetrics', []));
         allow create: if deviceCanWriteMetric(farmId, request.resource.data.metricKey);
         allow update: if false;
         allow delete: if isAdmin();
