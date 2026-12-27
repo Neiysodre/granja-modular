@@ -312,7 +312,7 @@ service cloud.firestore {
           'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
           'publicNotes', 'published', 'createdAt', 'updatedAt'
         ]);
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && canManageFlockData(request.resource.data.farmId)
         && validPublicTraceDocument(traceCode);
