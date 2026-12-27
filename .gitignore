@@ -1,2 +1,14 @@
+# Credenciais e segredos locais
 esp32/secrets.h
+service-account*.json
+*serviceAccount*.json
+.dev.vars
+.env
+.env.*
+backups/
+
+# Temporários e dependências
 supabase/.temp/
+node_modules/
+.DS_Store
+Thumbs.db
