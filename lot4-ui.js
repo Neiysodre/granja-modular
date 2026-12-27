@@ -12,6 +12,36 @@
     const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
     if (!rawSource.includes(exportNeedle)) throw new Error('Ponto de extensão do editor de lotes não encontrado.');
     let source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
+    const attachmentAnchor = '  const Lot4 = {';
+    const attachmentService = `  Services.AttachmentService = {
+    async upload(recordId, file) {
+      if (!state.farmId || !Cloud?.configured) throw new Error('Firebase/Worker não configurados para anexos.');
+      const asset = await Cloud.uploadComprovante(state.farmId, file);
+      return {
+        url: asset.url,
+        publicId: asset.publicId,
+        name: file.name,
+        type: file.type,
+        size: asset.bytes || file.size,
+        format: asset.format,
+        uploadedAt: new Date().toISOString()
+      };
+    },
+    async open(asset) {
+      const rawUrl = typeof asset === 'string' ? asset : asset?.url || asset?.attachmentUrl;
+      let url;
+      try { url = new URL(rawUrl); } catch (_) { throw new Error('URL de comprovante inválida.'); }
+      if (url.protocol !== 'https:' || url.hostname !== 'res.cloudinary.com') {
+        throw new Error('O comprovante não pertence ao domínio HTTPS autorizado do Cloudinary.');
+      }
+      const opened = window.open(url.href, '_blank', 'noopener,noreferrer');
+      if (!opened) throw new Error('O navegador bloqueou a abertura. Permita pop-ups para visualizar o comprovante.');
+      return true;
+    }
+  };
+`;
+    if (!source.includes(attachmentAnchor)) throw new Error('Ponto de integração de anexos não encontrado.');
+    source = source.replace(attachmentAnchor, attachmentService + attachmentAnchor);
     const financeGuardOld = "function renderSimulador(){\n    const f=getFinancialData();";
     const financeGuardNew = "function renderSimulador(){\n    if(!authorizedFinance())return `<p class=\"p-6\">Seu perfil não possui permissão para ver o simulador financeiro.</p>`;\n    const f=getFinancialData();";
     if (!source.includes(financeGuardOld)) throw new Error('Proteção do simulador financeiro não pôde ser aplicada.');
