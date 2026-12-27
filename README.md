@@ -23,18 +23,18 @@ A primeira fase usa o ESP32 físico para enviar um pacote HTTPS por minuto. Os v
 
 1. Execute `supabase/telemetry.sql` no SQL Editor do projeto. A tabela é somente leitura para membros da granja; inserções passam pela Edge Function.
 2. Descubra o ID da granja no SQL Editor com `select id, name from public.farms;`.
-3. Instale/execute o Supabase CLI e faça login (`npx supabase login`). Configure os segredos da função sem compartilhá-los:
+3. Execute o Supabase CLI e faça login (`npx.cmd --yes supabase login` no PowerShell do Windows; `npx --yes supabase login` em outros terminais). Configure os segredos da função sem compartilhá-los:
 
    ```powershell
    $farmId = "COLE_O_UUID_DA_GRANJA"
    $token = node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    Write-Output $token
-   npx supabase secrets set "DEVICE_FARM_ID=$farmId" "DEVICE_ID=granja-wroom-01" "DEVICE_TOKEN=$token" "TELEMETRY_MODE=test" --project-ref wzlihvajegjghotcxast
+   npx.cmd --yes supabase secrets set "DEVICE_FARM_ID=$farmId" "DEVICE_ID=granja-wroom-01" "DEVICE_TOKEN=$token" "TELEMETRY_MODE=test" --project-ref wzlihvajegjghotcxast
    ```
 
    Copie o token exibido apenas para o arquivo local do firmware e para os segredos do Supabase. Não o envie em mensagens nem o versiona.
-4. Publique a função: `npx supabase functions deploy ingest-telemetry --project-ref wzlihvajegjghotcxast`. `supabase/config.toml` desativa a verificação JWT padrão para esta função; a função valida `x-device-token` e grava com `SUPABASE_SERVICE_ROLE_KEY` somente no ambiente seguro do Supabase.
-5. Copie `esp32/secrets.example.h` para `esp32/secrets.h` e preencha SSID/senha do Wi-Fi, chave pública publishable e o mesmo token. `secrets.h` está no `.gitignore`. Abra `esp32/granja_modular_telemetry_test.ino` no Arduino IDE com Arduino-ESP32 3.x, compile e grave no ESP32. O firmware verifica HTTPS usando o pacote de certificados raiz integrado, sem desativar TLS.
+4. Publique a função: `npx.cmd --yes supabase functions deploy ingest-telemetry --project-ref wzlihvajegjghotcxast` no PowerShell, ou troque `npx.cmd --yes` por `npx` em outros terminais. `supabase/config.toml` desativa a verificação JWT padrão para esta função; a função valida `x-device-token` e grava com `SUPABASE_SERVICE_ROLE_KEY` somente no ambiente seguro do Supabase.
+5. Copie `esp32/secrets.example.h` para `esp32/secrets.h` e preencha SSID/senha do Wi-Fi, chave pública publishable e o mesmo token. `secrets.h` está no `.gitignore`. Abra `esp32/granja_modular_telemetry_test.ino` no Arduino IDE com Arduino-ESP32 3.x, compile e grave no ESP32. O firmware valida HTTPS usando o certificado raiz público GTS Root R4 incluído no sketch; não desativa TLS. Atualize essa raiz se a cadeia TLS do endpoint mudar e antes do vencimento do certificado em 2036.
 6. Após os pacotes chegarem, o painel atualiza a cada minuto e sinaliza ausência de telemetria após cinco minutos. Para usar sensores físicos depois, atualize o firmware e altere `TELEMETRY_MODE` para `sensor`; o sistema identifica o modo declarado, mas não valida fisicamente o sensor.
 
 ## Outras integrações
