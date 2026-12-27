@@ -136,6 +136,478 @@
     @keyframes weatherModalIn{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
     @media(max-width:640px){.weather-modal-backdrop{align-items:flex-end;padding:0}.weather-modal{width:100%;max-height:calc(96dvh - env(safe-area-inset-top));border-radius:1.35rem 1.35rem 0 0;padding-bottom:env(safe-area-inset-bottom)}.weather-modal-scroll{padding:.9rem .85rem 1rem}.weather-chart-wrap{height:205px}.weather-scene{width:88px;flex-basis:88px}}
     @media(prefers-reduced-motion:reduce){.weather-widget,.weather-scene *,.weather-modal-backdrop,.weather-modal{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+    /* Sistema visual compartilhado — fora do escopo isolado do módulo meteorológico. */
+    #app .gm-main-content {
+      width: 100%;
+      max-width: 80rem;
+      min-width: 0;
+      overflow-x: clip;
+    }
+    #app .gm-main-content,
+    #app .gm-main-content *:not(.weather-widget):not(.weather-widget *) {
+      min-width: 0;
+    }
+
+    /* Classes reutilizáveis para novas superfícies sem dependência de markup específico. */
+    #app .gm-ui-card:not(.weather-widget):not(.weather-widget *) {
+      border: 1px solid rgba(148,163,184,.24);
+      border-radius: 1.1rem;
+      background: rgba(255,255,255,.94);
+      box-shadow: 0 10px 28px rgba(15,23,42,.045);
+      transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+    .dark #app .gm-ui-card:not(.weather-widget):not(.weather-widget *) {
+      border-color: rgba(148,163,184,.17);
+      background: rgba(19,28,49,.92);
+      box-shadow: 0 14px 32px rgba(2,6,23,.2);
+    }
+    #app .gm-ui-kpi:not(.weather-widget):not(.weather-widget *) {
+      padding: clamp(.8rem, 1.8vw, 1.15rem);
+      border: 1px solid rgba(148,163,184,.22);
+      border-radius: 1rem;
+      background: linear-gradient(145deg, #fff, #f8fafc);
+    }
+    .dark #app .gm-ui-kpi:not(.weather-widget):not(.weather-widget *) {
+      border-color: rgba(148,163,184,.16);
+      background: linear-gradient(145deg, #172033, #10182b);
+    }
+    #app .gm-ui-badge:not(.weather-widget):not(.weather-widget *) {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      min-height: 1.55rem;
+      padding: .2rem .6rem;
+      border: 1px solid rgba(148,163,184,.2);
+      border-radius: 999px;
+      font-size: .65rem;
+      font-weight: 800;
+      letter-spacing: .035em;
+      line-height: 1.25;
+    }
+    #app .gm-ui-segmented:not(.weather-widget):not(.weather-widget *) {
+      display: flex;
+      gap: .25rem;
+      padding: .25rem;
+      overflow-x: auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 1rem;
+      background: rgba(248,250,252,.92);
+      scrollbar-width: thin;
+    }
+    .dark #app .gm-ui-segmented:not(.weather-widget):not(.weather-widget *) {
+      border-color: #334155;
+      background: rgba(15,23,42,.78);
+    }
+    #app .gm-ui-segmented > button,
+    #app .gm-ui-segmented > [role="tab"] {
+      flex: 0 0 auto;
+      min-height: 2.75rem;
+      padding: .55rem .85rem;
+      border-radius: .75rem;
+      color: #64748b;
+      font-size: .75rem;
+      font-weight: 800;
+      transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+    }
+    .dark #app .gm-ui-segmented > button,
+    .dark #app .gm-ui-segmented > [role="tab"] { color: #cbd5e1; }
+    #app .gm-ui-segmented > button[aria-selected="true"],
+    #app .gm-ui-segmented > button[aria-pressed="true"],
+    #app .gm-ui-segmented > [role="tab"][aria-selected="true"] {
+      border: 1px solid rgba(16,185,129,.28);
+      background: rgba(16,185,129,.13);
+      color: #047857;
+      box-shadow: none;
+    }
+    .dark #app .gm-ui-segmented > button[aria-selected="true"],
+    .dark #app .gm-ui-segmented > button[aria-pressed="true"],
+    .dark #app .gm-ui-segmented > [role="tab"][aria-selected="true"] {
+      border-color: rgba(52,211,153,.28);
+      background: rgba(16,185,129,.17);
+      color: #a7f3d0;
+    }
+    #app .gm-ui-btn--primary:not(.weather-widget):not(.weather-widget *) {
+      min-height: 2.75rem;
+      border: 1px solid #059669;
+      border-radius: .85rem;
+      background: #059669;
+      color: #fff;
+      font-weight: 800;
+      box-shadow: 0 5px 14px rgba(5,150,105,.17);
+      transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+    #app .gm-ui-btn--secondary:not(.weather-widget):not(.weather-widget *) {
+      min-height: 2.75rem;
+      border: 1px solid #cbd5e1;
+      border-radius: .85rem;
+      background: rgba(255,255,255,.8);
+      color: #334155;
+      font-weight: 700;
+      transition: background-color .18s ease, border-color .18s ease;
+    }
+    .dark #app .gm-ui-btn--secondary:not(.weather-widget):not(.weather-widget *) {
+      border-color: #475569;
+      background: rgba(15,23,42,.72);
+      color: #e2e8f0;
+    }
+    #app .gm-ui-icon-btn:not(.weather-widget):not(.weather-widget *) {
+      display: inline-grid;
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+      place-items: center;
+      border: 1px solid rgba(148,163,184,.22);
+      border-radius: .85rem;
+      transition: background-color .18s ease, border-color .18s ease;
+    }
+
+    /* Cartões já existentes no Dashboard, Lotes, Registro, Financeiro e telemetria. */
+    #app :not(.weather-widget):not(.weather-widget *)[class~="bg-white"][class~="rounded-2xl"][class~="border"],
+    #app :not(.weather-widget):not(.weather-widget *)[class~="bg-white"][class~="rounded-3xl"][class~="border"] {
+      border-color: rgba(148,163,184,.25);
+      background-color: rgba(255,255,255,.96);
+      box-shadow: 0 8px 24px rgba(15,23,42,.045);
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    .dark #app :not(.weather-widget):not(.weather-widget *)[class~="dark:bg-night-800"][class~="border"] {
+      border-color: rgba(100,116,139,.34);
+      background-color: rgba(19,28,49,.94);
+      box-shadow: 0 12px 28px rgba(2,6,23,.16);
+    }
+    #app :not(.weather-widget):not(.weather-widget *)[class~="bg-slate-50"][class~="rounded-xl"][class~="p-3"],
+    #app :not(.weather-widget):not(.weather-widget *)[class~="bg-slate-50"][class~="rounded-xl"][class~="p-4"] {
+      border: 1px solid rgba(148,163,184,.16);
+      background-color: #f8fafc;
+    }
+    .dark #app :not(.weather-widget):not(.weather-widget *)[class~="dark:bg-night-900"][class~="rounded-xl"] {
+      border-color: rgba(100,116,139,.22);
+      background-color: #0b1120;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      #app .gm-ui-card:not(.weather-widget):not(.weather-widget *):hover,
+      #app :not(.weather-widget):not(.weather-widget *)[class~="bg-white"][class~="rounded-2xl"][class~="border"]:hover {
+        border-color: rgba(16,185,129,.34);
+        box-shadow: 0 14px 32px rgba(15,23,42,.075);
+      }
+      .dark #app :not(.weather-widget):not(.weather-widget *)[class~="dark:bg-night-800"][class~="border"]:hover {
+        border-color: rgba(52,211,153,.26);
+        box-shadow: 0 16px 34px rgba(2,6,23,.25);
+      }
+    }
+
+    /* Rótulos, números e pílulas de contexto/status. */
+    #app :not(.weather-widget):not(.weather-widget *)[class~="uppercase"][class~="tracking-wide"] {
+      letter-spacing: .075em;
+    }
+    #app :not(.weather-widget):not(.weather-widget *)[class~="font-extrabold"][class~="tabular-nums"],
+    #app :not(.weather-widget):not(.weather-widget *)[class~="text-2xl"][class~="font-extrabold"] {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -.025em;
+    }
+    #app :not(.weather-widget):not(.weather-widget *)[class~="rounded-lg"][class~="px-2"][class~="py-1"][class~="font-extrabold"] {
+      border-radius: 999px;
+      line-height: 1.35;
+      letter-spacing: .035em;
+    }
+
+    /* Abas segmentadas existentes: o estado ativo segue o verde translúcido do clima. */
+    #app [role="tablist"]:not(.weather-widget):not(.weather-widget *) {
+      display: flex;
+      gap: .3rem;
+      max-width: 100%;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: thin;
+    }
+    #app [role="tablist"] > [role="tab"] {
+      flex: 0 0 auto;
+      min-height: 2.75rem;
+      border-radius: .75rem;
+      transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+    }
+    #app [role="tablist"] > [role="tab"][aria-selected="true"] {
+      border: 1px solid rgba(16,185,129,.28);
+      background: rgba(16,185,129,.13);
+      color: #047857;
+      box-shadow: none;
+    }
+    .dark #app [role="tablist"] > [role="tab"][aria-selected="true"] {
+      border-color: rgba(52,211,153,.28);
+      background: rgba(16,185,129,.17);
+      color: #a7f3d0;
+    }
+    #app [class~="p-1.5"][class~="rounded-2xl"][class~="bg-white"] > button[class~="flex-1"][class~="bg-agro-600"] {
+      border: 1px solid rgba(16,185,129,.28);
+      background: rgba(16,185,129,.13);
+      color: #047857;
+      box-shadow: none;
+    }
+    .dark #app [class~="p-1.5"][class~="rounded-2xl"][class~="bg-white"] > button[class~="flex-1"][class~="bg-agro-600"] {
+      border-color: rgba(52,211,153,.28);
+      background: rgba(16,185,129,.17);
+      color: #a7f3d0;
+    }
+
+    /* Botões e campos de formulário — os handlers e atributos permanecem intocados. */
+    #app button:not(.weather-widget *),
+    #app a:not(.weather-widget *) {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #app button:not(.weather-widget *) {
+      min-height: 2.75rem;
+      transition: background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+    #app button:active:not([disabled]):not(.weather-widget *) { transform: scale(.985); }
+    #app button[disabled]:not(.weather-widget *) {
+      cursor: not-allowed;
+      opacity: .52;
+      box-shadow: none;
+    }
+    #app button[class~="bg-agro-600"][class~="text-white"]:not(.weather-widget *) {
+      box-shadow: 0 5px 14px rgba(5,150,105,.14);
+    }
+    #app input:not([type="checkbox"]):not([type="radio"]):not(.weather-widget *),
+    #app select:not(.weather-widget *),
+    #app textarea:not(.weather-widget *) {
+      min-height: 2.75rem;
+      max-width: 100%;
+      border-color: #cbd5e1;
+      border-radius: .8rem;
+      background-color: #f8fafc;
+      color: #0f172a;
+      transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+    }
+    #app textarea:not(.weather-widget *) { min-height: 6rem; }
+    #app input::placeholder,
+    #app textarea::placeholder { color: #94a3b8; opacity: 1; }
+    .dark #app input:not([type="checkbox"]):not([type="radio"]):not(.weather-widget *),
+    .dark #app select:not(.weather-widget *),
+    .dark #app textarea:not(.weather-widget *) {
+      border-color: #475569;
+      background-color: #0b1120;
+      color: #f1f5f9;
+      color-scheme: dark;
+    }
+    #app input[type="checkbox"]:not(.weather-widget *),
+    #app input[type="radio"]:not(.weather-widget *) {
+      accent-color: #059669;
+    }
+    #app :not(.weather-widget):not(.weather-widget *) :focus-visible {
+      outline: 3px solid #10b981;
+      outline-offset: 2px;
+    }
+
+    /* Navegação, largura de leitura e espaço para a barra inferior móvel. */
+    #app aside[class~="lg:sticky"] {
+      width: clamp(15rem, 19vw, 17rem);
+      border-color: rgba(148,163,184,.22);
+    }
+    #app header.sticky {
+      background-color: rgba(255,255,255,.88);
+      border-color: rgba(148,163,184,.22);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .dark #app header.sticky {
+      background-color: rgba(11,17,32,.88);
+      border-color: rgba(71,85,105,.48);
+    }
+    #app .gm-bottom-nav {
+      min-height: 4.25rem;
+      padding-top: .45rem;
+      border-color: rgba(148,163,184,.28);
+      background: rgba(255,255,255,.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .dark #app .gm-bottom-nav {
+      border-color: rgba(71,85,105,.62);
+      background: rgba(7,11,20,.92);
+    }
+    #app .gm-bottom-nav button {
+      min-width: 0;
+      min-height: 2.85rem;
+      border-radius: .8rem;
+    }
+    #app .gm-bottom-nav button[aria-current="page"] {
+      background: rgba(16,185,129,.10);
+    }
+    #app .gm-main-content > * { max-width: 100%; }
+
+    /* Conteúdo tabular e gráficos: a rolagem fica no componente, não na página. */
+    #app table:not(.weather-widget *) {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    #app table:not(.weather-widget *) th {
+      color: #64748b;
+      font-size: .68rem;
+      font-weight: 800;
+      letter-spacing: .045em;
+      text-transform: uppercase;
+    }
+    .dark #app table:not(.weather-widget *) th { color: #cbd5e1; }
+    #app .gm-main-content canvas {
+      display: block;
+      max-width: 100%;
+    }
+    #app .gm-main-content [class~="h-64"] {
+      min-height: 13rem;
+      height: clamp(13rem, 24vw, 19rem);
+    }
+    #app .gm-main-content [class~="h-52"] {
+      min-height: 11rem;
+      height: clamp(11rem, 21vw, 16rem);
+    }
+
+    /* Modais gerais no portal: a janela meteorológica fica explicitamente excluída. */
+    #modal-root [role="dialog"]:not(.weather-modal) {
+      width: min(calc(100vw - 2rem), 60rem);
+      max-width: calc(100vw - 2rem);
+      max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem));
+      overflow: auto;
+      overscroll-behavior: contain;
+      border: 1px solid rgba(148,163,184,.28);
+      border-radius: 1.3rem;
+      background: #fff;
+      color: #0f172a;
+      box-shadow: 0 28px 80px rgba(2,6,23,.28);
+    }
+    .dark #modal-root [role="dialog"]:not(.weather-modal) {
+      border-color: rgba(100,116,139,.42);
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    #modal-root [role="dialog"]:not(.weather-modal) > header {
+      position: sticky;
+      z-index: 3;
+      top: 0;
+      border-bottom: 1px solid rgba(148,163,184,.22);
+      background: rgba(255,255,255,.94);
+      backdrop-filter: blur(12px);
+    }
+    .dark #modal-root [role="dialog"]:not(.weather-modal) > header {
+      border-color: rgba(71,85,105,.55);
+      background: rgba(15,23,42,.94);
+    }
+    #modal-root [role="dialog"]:not(.weather-modal) > footer {
+      position: sticky;
+      z-index: 3;
+      bottom: 0;
+      border-top: 1px solid rgba(148,163,184,.22);
+      background: rgba(255,255,255,.94);
+    }
+    .dark #modal-root [role="dialog"]:not(.weather-modal) > footer {
+      border-color: rgba(71,85,105,.55);
+      background: rgba(15,23,42,.94);
+    }
+
+    /* Notificações e estados vazios discretos. */
+    #toast-container > div {
+      border: 1px solid rgba(255,255,255,.2);
+      border-radius: 1rem;
+      box-shadow: 0 14px 34px rgba(2,6,23,.2);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    #toast-container button { min-width: 2.75rem; min-height: 2.75rem; }
+    #app [class~="border-dashed"][class~="rounded-xl"],
+    #app [class~="border-dashed"][class~="rounded-2xl"] {
+      background: rgba(148,163,184,.045);
+    }
+    .dark #app [class~="border-dashed"][class~="rounded-xl"],
+    .dark #app [class~="border-dashed"][class~="rounded-2xl"] {
+      background: rgba(15,23,42,.28);
+    }
+
+    /* Breakpoints dinâmicos: celular, tablet, desktop e telas largas. */
+    @media (max-width: 639px) {
+      #app .gm-main-content {
+        padding: .9rem .8rem calc(7.35rem + env(safe-area-inset-bottom));
+      }
+      #app .gm-main-content [class~="grid-cols-2"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      #app .gm-main-content [class~="grid-cols-1"] {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #app .gm-main-content [class~="grid-cols-2"] > *,
+      #app .gm-main-content [class~="grid-cols-1"] > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      #app .gm-main-content [class~="text-2xl"][class~="font-extrabold"] {
+        font-size: clamp(1.15rem, 5vw, 1.5rem);
+      }
+      #app .gm-main-content [class~="h-64"] { height: clamp(12rem, 58vw, 15rem); }
+      #app .gm-main-content [class~="h-52"] { height: clamp(10.75rem, 52vw, 13rem); }
+      #app table:not(.weather-widget *) {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      #modal-root [role="dialog"]:not(.weather-modal) {
+        width: calc(100vw - 1rem);
+        max-width: calc(100vw - 1rem);
+        max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - .5rem));
+        margin: auto;
+        border-radius: 1.15rem;
+      }
+    }
+    @media (min-width: 640px) and (max-width: 1023px) {
+      #app .gm-main-content {
+        padding: 1.25rem 1.4rem calc(7.35rem + env(safe-area-inset-bottom));
+      }
+      #app .gm-main-content [class~="lg:grid-cols-2"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      #app .gm-main-content [class~="lg:grid-cols-4"],
+      #app .gm-main-content [class~="lg:grid-cols-5"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      #app .gm-main-content [class~="h-64"] { height: 16rem; }
+      #app .gm-main-content [class~="h-52"] { height: 14rem; }
+      #modal-root [role="dialog"]:not(.weather-modal) {
+        width: min(calc(100vw - 3rem), 42rem);
+        max-width: min(calc(100vw - 3rem), 42rem);
+      }
+    }
+    @media (min-width: 1024px) {
+      #app .gm-main-content {
+        padding: 1.5rem clamp(1.25rem, 2vw, 2rem);
+        padding-bottom: 2rem;
+      }
+      #app .gm-bottom-nav { display: none; }
+      #app .gm-main-content [class~="h-64"] { height: clamp(15rem, 20vw, 19rem); }
+    }
+    @media (min-width: 1280px) {
+      #app .gm-main-content { max-width: 80rem; }
+      #app .gm-main-content [class~="h-64"] { max-height: 19rem; }
+    }
+    @media (min-width: 1536px) {
+      #app .gm-main-content { max-width: 84rem; }
+    }
+    @media (max-height: 520px) and (max-width: 1023px) {
+      #app .gm-main-content { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+      #modal-root [role="dialog"]:not(.weather-modal) {
+        max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - .5rem);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app .animate-view:not(.weather-widget):not(.weather-widget *),
+      #app button:not(.weather-widget *),
+      #app .gm-ui-card:not(.weather-widget):not(.weather-widget *),
+      #modal-root [role="dialog"]:not(.weather-modal),
+      #toast-container > div {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
