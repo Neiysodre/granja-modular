@@ -1,4 +1,6 @@
 (async () => {
+  window.__gmLegacyAttachmentService = window.__gmLegacyAttachmentService
+    || window.GranjaModular?.Services?.AttachmentService || null;
   const script = document.currentScript;
   const payloadUrl = new URL('./lot4-ui.payload.b64', script && script.src ? script.src : window.location.href);
   try {
@@ -28,20 +30,62 @@
       };
     },
     async open(asset) {
-      const rawUrl = typeof asset === 'string' ? asset : asset?.url || asset?.attachmentUrl;
-      let url;
-      try { url = new URL(rawUrl); } catch (_) { throw new Error('URL de comprovante inválida.'); }
-      if (url.protocol !== 'https:' || url.hostname !== 'res.cloudinary.com') {
-        throw new Error('O comprovante não pertence ao domínio HTTPS autorizado do Cloudinary.');
+      const rawUrl = typeof asset === 'string' && /^https?:\\/\\//i.test(asset)
+        ? asset : asset?.url || asset?.attachmentUrl;
+      if (rawUrl) {
+        let url;
+        try { url = new URL(rawUrl); } catch (_) { throw new Error('URL de comprovante inválida.'); }
+        if (url.protocol !== 'https:' || url.hostname !== 'res.cloudinary.com') {
+          throw new Error('O comprovante não pertence ao domínio HTTPS autorizado do Cloudinary.');
+        }
+        window.open(url.href, '_blank', 'noopener,noreferrer');
+        return true;
       }
-      const opened = window.open(url.href, '_blank', 'noopener,noreferrer');
-      if (!opened) throw new Error('O navegador bloqueou a abertura. Permita pop-ups para visualizar o comprovante.');
+      const path = typeof asset === 'string' ? asset : asset?.path;
+      if (!state.farmId || typeof path !== 'string' || path.indexOf(String(state.farmId) + '/') !== 0) {
+        throw new Error('Caminho de anexo legado inválido.');
+      }
+      const legacy = window.__gmLegacyAttachmentService;
+      if (typeof legacy?.download !== 'function') throw new Error('O armazenamento legado do Supabase não está disponível.');
+      const blob = await legacy.download(path);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = asset && typeof asset === 'object' && asset.name ? asset.name : 'anexo';
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
       return true;
+    },
+    async download(path) {
+      const legacy = window.__gmLegacyAttachmentService;
+      if (typeof legacy?.download !== 'function') throw new Error('O armazenamento legado do Supabase não está disponível.');
+      return legacy.download(path);
+    },
+    async remove(paths) {
+      const legacy = window.__gmLegacyAttachmentService;
+      if (typeof legacy?.remove !== 'function') throw new Error('A exclusão do armazenamento legado do Supabase não está disponível.');
+      return legacy.remove(paths);
     }
   };
 `;
     if (!source.includes(attachmentAnchor)) throw new Error('Ponto de integração de anexos não encontrado.');
     source = source.replace(attachmentAnchor, attachmentService + attachmentAnchor);
+    const attachmentListOld = "        const attachments=Array.isArray(r.anexos)?r.anexos:[];";
+    const attachmentListNew = "        const attachments=(Array.isArray(r.anexos)?r.anexos:[]).filter(a=>a&&((typeof a.path==='string'&&a.path)||String(a.url||a.attachmentUrl||'').startsWith('https://res.cloudinary.com/')));\n        if(!attachments.length&&String(r.attachmentUrl||'').startsWith('https://res.cloudinary.com/'))attachments.push({url:r.attachmentUrl,name:'Comprovante'});";
+    if (!source.includes(attachmentListOld)) throw new Error('Lista de anexos do histórico não localizada.');
+    source = source.replace(attachmentListOld, attachmentListNew);
+    const attachmentMergeOld = "const updated={...record,anexos:[...(record.anexos||[]),...uploads],attachmentUrl:uploads[uploads.length-1].url,updatedAt:new Date().toISOString()};";
+    const attachmentMergeNew = "const previousAttachments=Array.isArray(record.anexos)?record.anexos:(String(record.attachmentUrl||'').startsWith('https://res.cloudinary.com/')?[{url:record.attachmentUrl,name:'Comprovante'}]:[]);const updated={...record,anexos:[...previousAttachments,...uploads],attachmentUrl:uploads[uploads.length-1].url,updatedAt:new Date().toISOString()};";
+    if (!source.includes(attachmentMergeOld)) throw new Error('Persistência de anexos do registro não localizada.');
+    source = source.replace(attachmentMergeOld, attachmentMergeNew);
+    const attachmentLabelOld = "${esc(a.name||'Abrir comprovante')} ↗</button>`).join('')}";
+    const attachmentLabelNew = "${esc(a.name||'Abrir comprovante')}${a.type||a.format?` · ${esc(a.type||a.format)}`:''} ↗</button>`).join('')}";
+    if (!source.includes(attachmentLabelOld)) throw new Error('Botão de abertura de anexo não localizado.');
+    source = source.replace(attachmentLabelOld, attachmentLabelNew);
+    const deleteRecordOld = "  async function deleteRecord(id){\n    const record=state.registros.find(r=>r.id===id);if(!record)return;\n    if(!window.confirm('Excluir este lançamento? Os arquivos do Cloudinary não são apagados automaticamente.'))return;\n    try{await Services.DataService.remove('records',id);state.registros=state.registros.filter(r=>r.id!==id);notify('Lançamento excluído.','success');GM.renderApp();}\n    catch(e){notify('Falha ao excluir: '+e.message,'error');}\n  }";
+    const deleteRecordNew = "  async function deleteRecord(id){\n    const record=state.registros.find(r=>r.id===id);if(!record)return;\n    if(!window.confirm('Excluir este lançamento? Os arquivos do Cloudinary não são apagados automaticamente.'))return;\n    const legacyPaths=(Array.isArray(record.anexos)?record.anexos:[]).filter(a=>a&&typeof a.path==='string'&&a.path.indexOf(String(state.farmId)+'/')===0).map(a=>a.path);\n    try{\n      await Services.DataService.remove('records',id);\n      state.registros=state.registros.filter(r=>r.id!==id);\n      let cleanupError=null;\n      if(legacyPaths.length){try{await Services.AttachmentService.remove(legacyPaths);}catch(error){cleanupError=error;}}\n      notify(cleanupError?'Lançamento excluído, mas os anexos legados do Supabase não foram removidos: '+cleanupError.message:'Lançamento excluído. Anexos do Cloudinary permanecem armazenados.',cleanupError?'warning':'success');\n      GM.renderApp();\n    }catch(e){notify('Falha ao excluir: '+e.message,'error');}\n  }";
+    if (!source.includes(deleteRecordOld)) throw new Error('Rotina de exclusão de lançamento não localizada.');
+    source = source.replace(deleteRecordOld, deleteRecordNew);
     const financeGuardOld = "function renderSimulador(){\n    const f=getFinancialData();";
     const financeGuardNew = "function renderSimulador(){\n    if(!authorizedFinance())return `<p class=\"p-6\">Seu perfil não possui permissão para ver o simulador financeiro.</p>`;\n    const f=getFinancialData();";
     if (!source.includes(financeGuardOld)) throw new Error('Proteção do simulador financeiro não pôde ser aplicada.');

@@ -1110,10 +1110,12 @@
         await Services.DataService.remove('records', id);
         state.registros = state.registros.filter(r => r.id !== id);
         let cleanupError = null;
-        const attachments = getRecordAttachments(registro);
-        if (attachments.length) {
+        const legacyPaths = getRecordAttachments(registro)
+          .filter(item => typeof item.path === 'string' && item.path.startsWith(`${state.farmId}/`))
+          .map(item => item.path);
+        if (legacyPaths.length) {
           try {
-            await Services.AttachmentService.remove(attachments.map(item => item.path));
+            await Services.AttachmentService.remove(legacyPaths);
           } catch (error) {
             cleanupError = error;
           }
@@ -1121,7 +1123,7 @@
         Services.NotificationService.toast(
           cleanupError
             ? 'Lancamento removido, mas nao foi possivel apagar todos os anexos: ' + cleanupError.message
-            : 'Lancamento e anexos removidos da granja.',
+            : 'Lancamento removido. Arquivos do Cloudinary permanecem armazenados.',
           cleanupError ? 'warning' : 'info'
         );
         renderApp();
@@ -1131,8 +1133,14 @@
     }
 
     function getRecordAttachments(registro) {
-      return Array.isArray(registro.anexos)
-        ? registro.anexos.filter(item => item && typeof item.path === 'string' && item.path)
+      const source = Array.isArray(registro?.anexos) ? registro.anexos : [];
+      const attachments = source.filter(item => item && (
+        (typeof item.path === 'string' && item.path)
+        || /^https:\/\/res\.cloudinary\.com\//i.test(String(item.url || item.attachmentUrl || ''))
+      ));
+      if (attachments.length) return attachments;
+      return /^https:\/\/res\.cloudinary\.com\//i.test(String(registro?.attachmentUrl || ''))
+        ? [{ url: registro.attachmentUrl, name: 'Comprovante' }]
         : [];
     }
 
@@ -1157,11 +1165,14 @@
         Services.NotificationService.toast('Anexos privados enviados e vinculados ao lancamento.', 'success');
       } catch (error) {
         let message = 'Nao foi possivel enviar os anexos: ' + error.message;
-        if (uploaded.length) {
+        const legacyPaths = uploaded
+          .filter(item => item && typeof item.path === 'string' && item.path.startsWith(`${state.farmId}/`))
+          .map(item => item.path);
+        if (legacyPaths.length) {
           try {
-            await Services.AttachmentService.remove(uploaded.map(item => item.path));
+            await Services.AttachmentService.remove(legacyPaths);
           } catch (cleanupError) {
-            message += ' A limpeza dos arquivos parciais tambem falhou: ' + cleanupError.message;
+            message += ' A limpeza dos anexos legados tambem falhou: ' + cleanupError.message;
           }
         }
         Services.NotificationService.toast(message, 'error');
@@ -1173,6 +1184,10 @@
 
     async function downloadRecordAttachment(button) {
       try {
+        if (button.dataset.url) {
+          await Services.AttachmentService.open({ url: button.dataset.url, name: button.dataset.name });
+          return;
+        }
         const blob = await Services.AttachmentService.download(button.dataset.path);
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -1310,7 +1325,7 @@
                     </div>
                     <p class="text-xs sm:text-sm font-bold mt-1">${escapeHtml(r.titulo)}</p>
                     <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(r.detalhe)}</p>
-                    ${getRecordAttachments(r).length ? `<div class="mt-2 flex flex-wrap gap-2">${getRecordAttachments(r).map(attachment => `<button type="button" data-path="${escapeHtml(attachment.path)}" data-name="${escapeHtml(attachment.name || 'anexo')}" onclick="downloadRecordAttachment(this)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-agro-700 dark:text-agro-300 hover:bg-agro-500/10">${escapeHtml(attachment.name || 'Baixar anexo')}</button>`).join('')}</div>` : ''}
+                    ${getRecordAttachments(r).length ? `<div class="mt-2 flex flex-wrap gap-2">${getRecordAttachments(r).map(attachment => `<button type="button" data-path="${escapeHtml(attachment.path || '')}" data-url="${escapeHtml(attachment.url || attachment.attachmentUrl || '')}" data-name="${escapeHtml(attachment.name || 'anexo')}" onclick="downloadRecordAttachment(this)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-agro-700 dark:text-agro-300 hover:bg-agro-500/10">${escapeHtml(attachment.name || 'Baixar anexo')}${attachment.type || attachment.format ? ' · ' + escapeHtml(attachment.type || attachment.format) : ''}</button>`).join('')}</div>` : ''}
                     <div class="mt-2 flex flex-wrap items-center gap-2">
                       <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-night-700 text-[11px] font-semibold cursor-pointer hover:bg-agro-500/10 ${state.attachmentUploads[r.id] ? 'opacity-60 pointer-events-none' : ''}">
                         <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
