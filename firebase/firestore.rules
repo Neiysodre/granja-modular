@@ -223,6 +223,14 @@ service cloud.firestore {
         allow create, update: if canManageFlockData(farmId);
         allow delete: if isAdmin() || isFarmOwner(farmId);
       }
+
+      // Valores financeiros arquivados em documento separado e inacessível a operadores sem permissão.
+      match /closed_flock_finance/{flockId} {
+        allow read: if canViewFinancials(farmId);
+        allow create, update: if isAdmin()
+          || (canManageFlockData(farmId) && canViewFinancials(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+      }
       match /limits/{limitId} {
         allow read: if isAdmin() || isFarmMember(farmId);
         allow create, update, delete: if isAdmin() || isFarmOwner(farmId);
