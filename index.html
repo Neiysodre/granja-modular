@@ -697,8 +697,10 @@
       async refreshLatest() { if (!state.farmId || state.telemetry.historyLoading) return; await Services.DataService.refreshTelemetryHistory(); },
       async selectDevice(deviceUid) {
         state.selectedDeviceUid = deviceUid || null;
-        state.telemetry.latest = Object.fromEntries(Object.entries(state.telemetry.latest).filter(([key]) => key.startsWith(String(state.selectedDeviceUid) + ':')));
-        renderApp(); await Services.DataService.refreshTelemetryHistory();
+        // Mantém o snapshot completo em memória para que alternar entre placas
+        // não apague a última leitura das demais. A visualização filtra pelo UID.
+        renderApp();
+        await Services.DataService.refreshTelemetryHistory();
       }
     };
 
