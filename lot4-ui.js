@@ -11,7 +11,15 @@
     const rawSource = await new Response(stream).text();
     const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
     if (!rawSource.includes(exportNeedle)) throw new Error('Ponto de extensão do editor de lotes não encontrado.');
-    const source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
+    let source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
+    const financeGuardOld = "function renderSimulador(){\\n    const f=getFinancialData();";
+    const financeGuardNew = "function renderSimulador(){\\n    if(!authorizedFinance())return `<p class=\\"p-6\\">Seu perfil não possui permissão para ver o simulador financeiro.</p>`;\\n    const f=getFinancialData();";
+    if (!source.includes(financeGuardOld)) throw new Error('Proteção do simulador financeiro não pôde ser aplicada.');
+    source = source.replace(financeGuardOld, financeGuardNew);
+    const closedBalanceOld = " · Saldo registrado: ${brl(f.realizedBalance||0)}";
+    const closedBalanceNew = "${authorizedFinance()?` · Saldo registrado: ${brl(f.realizedBalance||0)}`:``}";
+    if (!source.includes(closedBalanceOld)) throw new Error('Proteção do saldo dos lotes encerrados não pôde ser aplicada.');
+    source = source.replace(closedBalanceOld, closedBalanceNew);
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     try { await import(moduleUrl); } finally { URL.revokeObjectURL(moduleUrl); }
     window.__gm4Ready = true;
