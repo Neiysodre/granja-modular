@@ -172,11 +172,13 @@
         attachmentUploads: {},
 
         lotes: [],
-        config: { granjaNome: '', cidade: '' }
+        config: { granjaNome: '', cidade: '' },
+        telemetry: { latest: null, loading: false, error: '' }
       };
     }
 
     const state = createInitialState();
+    let telemetryPollingTimer = null;
 
     // =========================================================================
     // 3. Camada de acesso a dados e servicos realmente configurados.
@@ -287,6 +289,7 @@
             if (created.error) throw created.error;
             farmId = created.data;
           }
+          state.telemetry = { latest: null, loading: false, error: '' };
           const results = await Promise.all([
             supabaseClient.from('farm_settings').select('data').eq('farm_id', farmId).maybeSingle(),
             supabaseClient.from('flocks').select('id,data').eq('farm_id', farmId).order('created_at', { ascending: false }),
@@ -310,6 +313,8 @@
           state.dataError = '';
           renderApp();
           Services.WeatherService.fetchLive();
+          Services.TelemetryService.refreshLatest();
+          startTelemetryPolling();
         },
         async saveSettings(data) {
           const settings = Object.assign({}, data, { perfil: state.profile });
@@ -382,6 +387,35 @@
           if (!paths.length) return;
           const { error } = await supabaseClient.storage.from('farm-attachments').remove(paths);
           if (error) throw error;
+        }
+      },
+
+      TelemetryService: {
+        async refreshLatest() {
+          if (!supabaseClient || !state.farmId || state.telemetry.loading) return;
+          const requestedFarmId = state.farmId;
+          state.telemetry.loading = true;
+          state.telemetry.error = '';
+          try {
+            const { data, error } = await supabaseClient.from('telemetry_readings')
+              .select('device_id,temperature_c,humidity_pct,pressure_hpa,water_level_pct,reading_mode,received_at')
+              .eq('farm_id', requestedFarmId)
+              .order('received_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (error) throw error;
+            if (state.farmId !== requestedFarmId) return;
+            state.telemetry.latest = data;
+          } catch (error) {
+            if (state.farmId === requestedFarmId) {
+              state.telemetry.error = error.message || 'Falha ao consultar a telemetria.';
+            }
+          } finally {
+            if (state.farmId === requestedFarmId) {
+              state.telemetry.loading = false;
+              if (state.user && state.route === 'dashboard') renderApp();
+            }
+          }
         }
       },
 
@@ -477,12 +511,24 @@
     };
 
     function clearFarmData() {
+      if (telemetryPollingTimer !== null) {
+        clearInterval(telemetryPollingTimer);
+        telemetryPollingTimer = null;
+      }
       state.lotes = [];
       state.registros = [];
       state.farmId = null;
       state.route = 'dashboard';
       state.profile = null;
       state.config = { granjaNome: '', cidade: '' };
+      state.telemetry = { latest: null, loading: false, error: '' };
+    }
+
+    function startTelemetryPolling() {
+      if (telemetryPollingTimer !== null) clearInterval(telemetryPollingTimer);
+      telemetryPollingTimer = setInterval(() => {
+        if (state.user && state.farmId) Services.TelemetryService.refreshLatest();
+      }, 60000);
     }
 
     async function loadUserData(session) {
@@ -667,6 +713,7 @@
             ${Number.isFinite(weather.temp) ? `<p class="mt-2 text-lg font-extrabold">${weather.temp} &deg;C &middot; ${weather.umid}% de umidade &middot; vento ${weather.vento} km/h</p><p class="mt-1 text-xs text-slate-600 dark:text-slate-300">${escapeHtml(weather.city)}${weather.observedAt ? ' &middot; observado em ' + escapeHtml(weather.observedAt) : ''}</p>` : `<p class="mt-2 text-sm text-slate-600 dark:text-slate-300">${escapeHtml(weather.city ? weather.source : 'Informe a cidade nas configuracoes para consultar o clima.')}</p>`}
             <a class="mt-2 inline-block text-xs underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Fonte: Open-Meteo</a>
           </section>
+          ${renderTelemetryPanel()}
           <section><h3 class="mb-3 text-sm font-bold">Registros de hoje</h3><div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800"><p class="text-[11px] font-bold uppercase text-slate-400">Lancamentos</p><p class="text-2xl font-extrabold mt-1">${todayRecords.length}</p></div>
             <div class="p-4 rounded-2xl bg-white dark:bg-night-800 border border-slate-200 dark:border-slate-800"><p class="text-[11px] font-bold uppercase text-slate-400">Ovos coletados</p><p class="text-2xl font-extrabold mt-1">${todayEggs}</p></div>
@@ -679,7 +726,7 @@
             <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><h3 class="font-bold text-sm">Financeiro do mes</h3><p class="mt-3 text-2xl font-extrabold">${formatBRL(finance.vendas - finance.despesas)}</p><p class="text-xs text-slate-500 dark:text-slate-400">diferenca entre vendas e despesas registradas</p><button onclick="setRoute('financeiro')" class="mt-3 text-xs font-bold text-agro-600 dark:text-agro-400">Abrir financeiro</button></section>
           </div>
           <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800"><h3 class="font-bold text-sm mb-3">Ultimos lancamentos</h3>${recentRecords.length ? `<div class="divide-y divide-slate-100 dark:divide-slate-800">${recentRecords.map(record => `<div class="py-3 flex items-start justify-between gap-3"><div class="min-w-0"><p class="text-xs font-bold break-words">${escapeHtml(record.titulo)}</p><p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(record.data)} &middot; ${escapeHtml(record.detalhe || '')}</p></div>${record.valor !== null && Number.isFinite(Number(record.valor)) ? `<span class="text-xs font-bold shrink-0">${formatBRL(record.valor)}</span>` : ''}</div>`).join('')}</div>` : '<p class="py-5 text-center text-sm text-slate-500 dark:text-slate-400">Ainda nao ha lancamentos salvos.</p>'}</section>
-          <p role="status" class="text-xs text-amber-700 dark:text-amber-300">Sensores internos, telemetria, alertas externos e acionamento de reles nao estao conectados. Nenhuma leitura do galpao e exibida como real.</p>
+          <p role="status" class="text-xs text-amber-700 dark:text-amber-300">O modo de teste identifica valores gerados no firmware, não medições físicas. Alertas externos e acionamento de relés não estão conectados.</p>
         </div>`;
     }
 
@@ -979,6 +1026,37 @@
       `;
     }
 
+    function renderTelemetryPanel() {
+      const telemetry = state.telemetry;
+      const reading = telemetry.latest;
+      const receivedTime = reading ? Date.parse(reading.received_at) : NaN;
+      const hasTimestamp = Number.isFinite(receivedTime);
+      const isStale = !hasTimestamp || Date.now() - receivedTime > 5 * 60 * 1000;
+      const mode = reading && reading.reading_mode;
+      return `
+        <section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div><h3 class="font-bold text-sm">ESP32 &middot; telemetria recebida</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Último pacote salvo no Supabase; consulta atualizada automaticamente a cada minuto.</p></div>
+            <button onclick="Services.TelemetryService.refreshLatest()" ${telemetry.loading ? 'disabled' : ''} class="text-xs font-bold text-agro-700 dark:text-agro-300 disabled:opacity-50">${telemetry.loading ? 'Consultando...' : 'Atualizar'}</button>
+          </div>
+          ${telemetry.error ? `<p role="alert" class="mt-3 text-xs text-red-600 dark:text-red-300">Falha ao consultar telemetria: ${escapeHtml(telemetry.error)}</p>` : ''}
+          ${!reading ? `<p class="mt-3 text-sm text-slate-500 dark:text-slate-400">${telemetry.loading ? 'Consultando leituras salvas...' : 'Nenhum pacote recebido. Nenhum valor é inventado ou exibido como leitura.'}</p>` : `
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <span class="px-2 py-1 rounded-lg text-[10px] font-extrabold ${mode === 'test' ? 'bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200' : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200'}">${mode === 'test' ? 'MODO TESTE' : mode === 'sensor' ? 'MODO SENSORES' : 'MODO NÃO IDENTIFICADO'}</span>
+              <span class="text-xs ${isStale ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}">${isStale ? 'Sem pacote nos últimos 5 minutos' : 'Pacote recente recebido do ESP32'}</span>
+            </div>
+            ${mode === 'test' ? '<p class="mt-2 text-[11px] text-amber-700 dark:text-amber-300">Valores gerados no firmware; o pacote veio do ESP32, mas não confirma medições de sensores físicos.</p>' : ''}
+            <div class="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Temperatura DHT22</p><p class="mt-1 text-lg font-extrabold">${Number(reading.temperature_c).toFixed(1)} &deg;C</p></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Umidade DHT22</p><p class="mt-1 text-lg font-extrabold">${Number(reading.humidity_pct).toFixed(1)}%</p></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Pressão BMP280</p><p class="mt-1 text-lg font-extrabold">${Number(reading.pressure_hpa).toFixed(1)} hPa</p></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Nível da caixa</p><p class="mt-1 text-lg font-extrabold">${Number(reading.water_level_pct).toFixed(1)}%</p></div>
+            </div>
+            <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">Dispositivo: ${escapeHtml(reading.device_id)} &middot; recebido ${hasTimestamp ? escapeHtml(new Date(receivedTime).toLocaleString('pt-BR')) : 'sem horário válido'}</p>
+          `}
+        </section>`;
+    }
+
     // =========================================================================
     // 9. ROTA 3: GESTÃO DE LOTES E ESCALONAMENTO (/lotes)
     // =========================================================================
@@ -1185,7 +1263,12 @@
     // 11. ROTA 5: CENTRAL DE ALERTAS, RELÉS E ALERTAS SONOROS (/alertas)
     // =========================================================================
     function renderAlertas() {
-      return renderUnavailable('Alertas e controles indisponiveis', 'Nao ha sensores, ESP32, reles ou servico de notificacoes conectado. O aplicativo nao recebe dados de seguranca nem envia alertas externos.');
+      return `
+        <div class="space-y-5 animate-view">
+          <div><h2 class="text-xl sm:text-2xl font-extrabold">Telemetria e alertas</h2><p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Leituras recebidas do ESP32. Esta tela não controla relés nem substitui alarmes de segurança.</p></div>
+          ${renderTelemetryPanel()}
+          <p role="status" class="text-xs text-amber-700 dark:text-amber-300">Alertas externos e acionamento de hardware ainda não estão conectados. Dados em modo teste não são medições físicas.</p>
+        </div>`;
     }
 
     // 12. ROTA 6: COMPARADOR DE RAÇÃO E SUBPRODUTOS (/racao — Produtor+)
@@ -1199,7 +1282,7 @@
     }
 
     function renderRastreabilidade() {
-      return renderUnavailable('Rastreabilidade indisponivel', 'Nao ha telemetria validada nem registros de bem-estar que permitam emitir certificados ou declaracoes de conformidade.');
+      return renderUnavailable('Rastreabilidade indisponivel', 'A telemetria recebida, especialmente em modo de teste, nao confirma sensores fisicos nem registros de bem-estar para emitir certificados ou declaracoes de conformidade.');
     }
 
     async function saveConfigForm() {
@@ -1262,8 +1345,8 @@
             </form>
             <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3">
               <h3 class="font-bold text-sm">Integracoes e exportacao</h3>
-              <p class="text-sm text-slate-600 dark:text-slate-300">Sensores e reles ainda nao estao conectados; nenhum controle de hardware esta disponivel. Anexos usam armazenamento privado no Supabase.</p>
-              <p class="text-xs text-slate-500 dark:text-slate-400">Para habilitar anexos, execute <code>supabase/storage.sql</code> no SQL Editor do projeto Supabase. Depois, envie comprovantes ou imagens pelos lancamentos.</p>
+              <p class="text-sm text-slate-600 dark:text-slate-300">O envio de telemetria ESP32 precisa da tabela e da Edge Function configuradas. Relés e alertas externos permanecem indisponíveis. Anexos usam armazenamento privado no Supabase.</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Aplique <code>supabase/telemetry.sql</code> e publique <code>ingest-telemetry</code> para receber pacotes. Envie comprovantes e imagens pelos lancamentos.</p>
               <p class="text-xs text-slate-500 dark:text-slate-400">Os arquivos exportados abaixo contem apenas os registros atualmente salvos nesta conta.</p>
               <div class="flex flex-wrap gap-2 pt-2"><button onclick="exportAllJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold">Exportar dados JSON</button><button onclick="exportAllCSV()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold">Exportar lancamentos CSV</button></div>
             </section>
