@@ -49,9 +49,8 @@
   <!-- Bibliotecas: Lucide Icons e Chart.js -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <!-- Supabase permanece temporariamente apenas para anexos legados. -->
-  <script src="./supabase-config.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Anexos e dados operacionais são servidos pela ponte Firebase/Cloudinary. -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <!-- Firebase é opcional; sem firebase-config.js, o app inicia em Modo Demo. -->
   <script src="./firebase-config.js" onerror="window.GRANJA_CLOUD_CONFIG = window.GRANJA_CLOUD_CONFIG || {}; "></script>
   <script type="module" src="./cloud-bridge.js"></script>
@@ -659,7 +658,7 @@
           state.selectedMetricKey = state.allowedMetrics[0] || null;
         }
         const general = settings.general || {};
-        state.config = { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' };
+        state.config = Object.assign({}, general, { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' });
         state.profile = ['poedeiras', 'corte'].includes(general.perfil) ? general.perfil : null;
         state.weather.city = state.config.cidade; state.lotes = flocks; state.registros = records;
         state.user = { id: context.user.uid, name: context.user.displayName || context.user.email || 'Produtor', email: context.user.email || '' };
@@ -841,7 +840,7 @@
     }
 
     function setRoute(r) {
-      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos'];
       if (!routes.includes(r)) r = 'dashboard';
       state.route = r;
       state.mobileMenuOpen = false;
@@ -851,13 +850,20 @@
     }
 
     function syncRouteFromHash() {
-      const route = String(window.location.hash || '#dashboard').replace(/^#/, '').split('/')[0];
-      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      const hash = String(window.location.hash || '#dashboard');
+      const route = hash.replace(/^#/, '').split('/')[0];
+      if (route === 'trace') {
+        if (state.route !== 'trace') { state.route = 'trace'; state.mobileMenuOpen = false; renderApp(); }
+        window.GM4?.onHashChange(hash);
+        return;
+      }
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos'];
       if (routes.includes(route) && state.route !== route) {
         state.route = route;
         state.mobileMenuOpen = false;
         renderApp();
       }
+      window.GM4?.onHashChange(hash);
     }
 
     async function selectTelemetryDevice(uid) {
@@ -1803,23 +1809,39 @@
     // =========================================================================
     function renderAppShell() {
       const navItems = [
-        { id: 'dashboard', label: 'Visao geral', icon: 'layout-dashboard' },
-        { id: 'registro', label: 'Lancamentos', icon: 'clipboard-plus' },
+        { id: 'dashboard', label: 'Visão geral', icon: 'layout-dashboard' },
+        { id: 'registro', label: 'Lançamentos', icon: 'clipboard-plus' },
         { id: 'lotes', label: 'Lotes', icon: 'layers' },
         { id: 'financeiro', label: 'Financeiro', icon: 'trending-up' },
         { id: 'alertas', label: 'Alertas e sensores', icon: 'bell-ring' },
-        { id: 'racao', label: 'Racao', icon: 'wheat' },
-        { id: 'sanitario', label: 'Sanitario', icon: 'shield-check' },
+        { id: 'racao', label: 'Ração', icon: 'wheat' },
+        { id: 'sanitario', label: 'Sanitário', icon: 'shield-check' },
         { id: 'rastreabilidade', label: 'Rastreabilidade', icon: 'qr-code' },
-        { id: 'config', label: 'Configuracoes', icon: 'settings' }
+        { id: 'simulador', label: 'Simulador ROI', icon: 'calculator' },
+        { id: 'config', label: 'Configurações', icon: 'settings' },
+        { id: 'planos', label: 'Planos Beta', icon: 'layers' },
+        ...(state.isAdmin ? [{ id: 'admin', label: 'Super Admin', icon: 'shield-check' }] : [])
       ];
-      const visibleNavItems = navItems.filter(item => item.id !== 'financeiro' || state.isAdmin || state.member?.canViewFinancials === true);
+      const visibleNavItems = navItems.filter(item =>
+        (item.id !== 'financeiro' || state.isAdmin || state.member?.canViewFinancials === true)
+        && (item.id !== 'admin' || state.isAdmin === true)
+      );
       const viewMap = {
-        dashboard: renderDashboard, registro: renderRegistro, lotes: renderLotes,
-        financeiro: renderFinanceiro, alertas: renderAlertas, racao: renderRacao,
-        sanitario: renderSanitario, rastreabilidade: renderRastreabilidade, config: renderConfig
+        dashboard: () => renderDashboard() + (window.GM4?.renderDashboardExtra?.() || ''),
+        registro: () => window.GM4?.renderRegistro?.() || renderRegistro(),
+        lotes: () => window.GM4?.renderLotes?.() || renderLotes(),
+        financeiro: () => window.GM4?.renderFinanceiro?.() || renderFinanceiro(),
+        alertas: () => window.GM4?.renderAlertas?.() || renderAlertas(),
+        racao: () => window.GM4?.renderRacao?.() || renderRacao(),
+        sanitario: () => window.GM4?.renderSanitario?.() || renderSanitario(),
+        rastreabilidade: () => window.GM4?.renderRastreabilidade?.() || renderRastreabilidade(),
+        config: () => window.GM4?.renderConfig?.() || renderConfig(),
+        simulador: () => window.GM4?.renderSimulador?.() || renderDashboard(),
+        planos: () => window.GM4?.renderPlans?.() || renderDashboard(),
+        admin: () => state.isAdmin ? (window.GM4?.renderAdmin?.() || renderDashboard()) : renderDashboard()
       };
       if (state.route === 'financeiro' && !state.isAdmin && state.member?.canViewFinancials !== true) state.route = 'dashboard';
+      if (state.route === 'admin' && !state.isAdmin) state.route = 'dashboard';
       const renderCurrentView = viewMap[state.route] || renderDashboard;
       return `
         <div class="min-h-screen flex bg-slate-50 dark:bg-night-900">
@@ -1852,11 +1874,13 @@
         const root = document.getElementById('app');
         if (!root) return;
 
-        root.innerHTML = state.dataLoading
-          ? `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-sm font-semibold text-slate-500">Carregando dados sincronizados da granja...</p></div>`
-          : state.dataError
-            ? `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-lg rounded-2xl bg-white dark:bg-night-800 border border-red-500/30 p-6"><h1 class="font-bold text-lg">Nao foi possivel carregar os dados</h1><p class="text-sm mt-2 text-slate-500">${escapeHtml(state.dataError)}</p><button onclick="window.location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Tentar novamente</button><button onclick="Services.AuthService.logout()" class="mt-4 ml-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Sair da conta</button></div></div>`
-            : state.user ? renderAppShell() : renderAuth();
+        root.innerHTML = state.route === 'trace' && window.GM4
+          ? window.GM4.renderTrace()
+          : state.dataLoading
+            ? `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-sm font-semibold text-slate-500">Carregando dados sincronizados da granja...</p></div>`
+            : state.dataError
+              ? `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-lg rounded-2xl bg-white dark:bg-night-800 border border-red-500/30 p-6"><h1 class="font-bold text-lg">Não foi possível carregar os dados</h1><p class="text-sm mt-2 text-slate-500">${escapeHtml(state.dataError)}</p><button onclick="window.location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Tentar novamente</button><button onclick="Services.AuthService.logout()" class="mt-4 ml-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-sm font-bold">Sair da conta</button></div></div>`
+              : state.user ? renderAppShell() : renderAuth();
 
         if (typeof lucide !== 'undefined') lucide.createIcons();
 
@@ -1879,13 +1903,22 @@
     // Inicialização no carregamento da página
     window.addEventListener('DOMContentLoaded', () => {
       const initialRoute = String(window.location.hash || '#dashboard').replace(/^#/, '').split('/')[0];
-      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin'];
+      const routes = ['dashboard', 'registro', 'lotes', 'financeiro', 'alertas', 'racao', 'sanitario', 'rastreabilidade', 'config', 'admin', 'simulador', 'planos', 'trace'];
       if (routes.includes(initialRoute)) state.route = initialRoute;
       applyTheme();
       renderApp();
-      initializeAuth();
+      const startWorkspace = () => { window.GM4?.onHashChange(window.location.hash); initializeAuth(); };
+      if (window.__gm4Ready) startWorkspace();
+      else window.addEventListener('gm4-ready', startWorkspace, { once: true });
     });
     window.addEventListener('hashchange', syncRouteFromHash);
+
+    // API de contexto para o módulo complementar do Lote 4.
+    window.GranjaModular = {
+      state, Services, renderApp, renderTelemetryPanel, parseRecordDate, timestampMillis,
+      formatBRL, escapeHtml, playAlertTone, exportAllJSON, exportAllCSV, clearFarmData
+    };
   </script>
+  <script src="./lot4-ui.js"></script>
 </body>
 </html>
