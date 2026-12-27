@@ -621,6 +621,12 @@ const FlocksBridge = {
     return true;
   },
 
+  async removeClosed(farmId, flockId) {
+    assertCloudReady();
+    await deleteDoc(farmDoc(farmId, 'closed_flocks', safeText(flockId)));
+    return true;
+  },
+
   async listClosed(farmId) {
     assertCloudReady();
     const result = await getDocs(query(
@@ -1075,6 +1081,11 @@ const TraceBridge = {
       ...publicData,
       createdAt: serverTimestamp()
     }, { merge: true });
+    const collectionName = safeText(flock.status).toLowerCase() === 'closed' ? 'closed_flocks' : 'flocks';
+    await updateDoc(farmDoc(farmId, collectionName, safeText(flock.id)), {
+      traceCode: code,
+      updatedAt: serverTimestamp()
+    });
     return code;
   },
 
