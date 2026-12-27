@@ -1161,7 +1161,7 @@ const PrivacyBridge = {
         farmId,
         context.isAdmin === true || member.role === 'owner' || member.canViewFinancials === true
       ),
-      RecordsBridge.list(farmId, member.canViewFinancials === true, context.isAdmin === true),
+      RecordsBridge.list(farmId, member.role === 'owner' || member.canViewFinancials === true, context.isAdmin === true),
       SanitaryBridge.list(farmId),
       Promise.all(allowedMetrics.map(async (metric) => {
         const snap = await getDoc(farmDoc(farmId, 'sensor_latest', metric));
