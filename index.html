@@ -78,6 +78,56 @@
     @media (max-width: 1023px) { main.gm-main-content { padding-bottom: 6.75rem; } }
     button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #10b981; outline-offset: 2px; }
 
+    /* Widget meteorológico externo: estilos isolados da interface geral. */
+    .weather-widget{position:relative;isolation:isolate;overflow:hidden;min-height:190px;border:1px solid rgba(255,255,255,.22);border-radius:1.35rem;padding:1.15rem 1.25rem;color:#fff;text-align:left;box-shadow:0 16px 34px rgba(15,23,42,.16);transition:transform .24s ease,box-shadow .24s ease,filter .24s ease;cursor:pointer}
+    .weather-widget:hover{transform:translateY(-2px);box-shadow:0 22px 42px rgba(15,23,42,.2);filter:saturate(1.06)}
+    .weather-widget:focus-visible{outline:3px solid #34d399;outline-offset:4px}
+    .weather-clear-day{background:linear-gradient(115deg,#0e7490 0%,#0284c7 48%,#38bdf8 100%)}
+    .weather-clear-night{background:linear-gradient(115deg,#111827 0%,#312e81 55%,#1e40af 100%)}
+    .weather-cloudy-day{background:linear-gradient(115deg,#475569 0%,#64748b 55%,#94a3b8 100%)}
+    .weather-cloudy-night{background:linear-gradient(115deg,#111827 0%,#334155 60%,#475569 100%)}
+    .weather-fog-day{background:linear-gradient(115deg,#64748b 0%,#94a3b8 55%,#cbd5e1 100%)}
+    .weather-fog-night{background:linear-gradient(115deg,#1e293b 0%,#475569 60%,#64748b 100%)}
+    .weather-rain-day{background:linear-gradient(115deg,#164e63 0%,#1e40af 55%,#475569 100%)}
+    .weather-rain-night{background:linear-gradient(115deg,#0f172a 0%,#1e3a8a 55%,#334155 100%)}
+    .weather-storm-day{background:linear-gradient(115deg,#312e81 0%,#334155 55%,#1e293b 100%)}
+    .weather-storm-night{background:linear-gradient(115deg,#090e1a 0%,#1e1b4b 55%,#312e81 100%)}
+    .weather-widget:before{content:'';position:absolute;inset:auto -55px -105px auto;width:250px;height:250px;border-radius:50%;background:rgba(255,255,255,.10);z-index:-1}
+    .weather-scene{position:relative;width:104px;height:92px;flex:0 0 104px;display:grid;place-items:center;overflow:hidden}
+    .weather-sun{position:absolute;width:47px;height:47px;top:12px;left:27px;border-radius:50%;background:#fde68a;box-shadow:0 0 18px 7px rgba(253,230,138,.42),0 0 42px 13px rgba(251,191,36,.22);animation:weatherSunPulse 4.5s ease-in-out infinite}
+    .weather-moon{position:absolute;width:43px;height:43px;top:12px;left:29px;border-radius:50%;background:#e0e7ff;box-shadow:0 0 22px 7px rgba(224,231,255,.28);animation:weatherMoonFloat 5s ease-in-out infinite}
+    .weather-moon:after{content:'';position:absolute;width:37px;height:37px;border-radius:50%;top:-7px;left:13px;background:#1e3a8a}
+    .weather-cloud{position:absolute;left:19px;top:39px;width:67px;height:27px;border-radius:30px;background:rgba(241,245,249,.96);box-shadow:0 7px 16px rgba(15,23,42,.13);animation:weatherCloudDrift 5.5s ease-in-out infinite}
+    .weather-cloud:before,.weather-cloud:after{content:'';position:absolute;bottom:9px;border-radius:50%;background:inherit}
+    .weather-cloud:before{width:34px;height:34px;left:10px}
+    .weather-cloud:after{width:27px;height:27px;right:8px}
+    .weather-cloud.secondary{transform:scale(.58);opacity:.55;left:0;top:18px;animation-delay:-2.3s}
+    .weather-rain{position:absolute;left:29px;top:65px;width:3px;height:13px;border-radius:4px;background:#bae6fd;transform:rotate(18deg);box-shadow:15px 4px 0 #bae6fd,30px -1px 0 #bae6fd;animation:weatherRainFall .85s linear infinite}
+    .weather-lightning{position:absolute;left:54px;top:57px;width:0;height:0;border-left:9px solid transparent;border-right:4px solid transparent;border-top:24px solid #fde68a;filter:drop-shadow(0 0 5px rgba(253,230,138,.7));transform:skew(-14deg)}
+    .weather-compass-needle{transform-origin:50% 50%;transition:transform .7s cubic-bezier(.2,.8,.2,1)}
+    .weather-modal-backdrop{position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(2,6,23,.66);backdrop-filter:blur(8px);animation:weatherFadeIn .18s ease-out}
+    .weather-modal{width:min(100%,1040px);max-height:calc(100dvh - 2rem);display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(148,163,184,.28);border-radius:1.4rem;background:#f8fafc;color:#0f172a;box-shadow:0 28px 80px rgba(2,6,23,.38);animation:weatherModalIn .22s cubic-bezier(.2,.8,.2,1)}
+    .dark .weather-modal{background:#0f172a;color:#f8fafc}
+    .weather-modal-scroll{overflow-y:auto;overscroll-behavior:contain;padding:1rem 1.1rem 1.25rem}
+    .weather-tabs{display:flex;gap:.35rem;overflow-x:auto;padding:.25rem .25rem .65rem;scrollbar-width:thin}
+    .weather-tab{flex:0 0 auto;border:1px solid transparent;border-radius:.75rem;padding:.55rem .85rem;font-size:.75rem;font-weight:800;color:#64748b;transition:background .18s ease,color .18s ease}
+    .weather-tab[aria-selected='true']{background:#d1fae5;color:#065f46;border-color:#a7f3d0}
+    .dark .weather-tab{color:#cbd5e1}
+    .dark .weather-tab[aria-selected='true']{background:rgba(16,185,129,.18);color:#a7f3d0;border-color:rgba(16,185,129,.32)}
+    .weather-detail-card{min-width:0;border:1px solid #e2e8f0;border-radius:1rem;background:#fff;padding:.9rem}
+    .dark .weather-detail-card{border-color:#334155;background:#172033}
+    .weather-chart-wrap{position:relative;min-width:0;height:230px}
+    .weather-range-track{position:relative;height:8px;overflow:hidden;border-radius:999px;background:linear-gradient(90deg,#60a5fa,#34d399,#fbbf24,#f97316)}
+    .weather-range-bar{position:absolute;top:0;height:100%;border-radius:999px;background:rgba(15,23,42,.48);box-shadow:0 0 0 1px rgba(255,255,255,.35) inset}
+    .weather-map-frame{display:block;width:100%;height:clamp(300px,55vh,560px);border:0;border-radius:1rem;background:#0f172a}
+    @keyframes weatherSunPulse{0%,100%{transform:scale(1);filter:brightness(1)}50%{transform:scale(1.06);filter:brightness(1.08)}}
+    @keyframes weatherMoonFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+    @keyframes weatherCloudDrift{0%,100%{transform:translateX(0)}50%{transform:translateX(5px)}}
+    @keyframes weatherRainFall{0%{opacity:.2;transform:translateY(-5px) rotate(18deg)}50%{opacity:1}100%{opacity:.2;transform:translateY(7px) rotate(18deg)}}
+    @keyframes weatherFadeIn{from{opacity:0}to{opacity:1}}
+    @keyframes weatherModalIn{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+    @media(max-width:640px){.weather-modal-backdrop{align-items:flex-end;padding:0}.weather-modal{width:100%;max-height:calc(96dvh - env(safe-area-inset-top));border-radius:1.35rem 1.35rem 0 0;padding-bottom:env(safe-area-inset-bottom)}.weather-modal-scroll{padding:.9rem .85rem 1rem}.weather-chart-wrap{height:205px}.weather-scene{width:88px;flex-basis:88px}}
+    @media(prefers-reduced-motion:reduce){.weather-widget,.weather-scene *,.weather-modal-backdrop,.weather-modal{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
@@ -104,6 +154,18 @@
     let telemetryPollingTimer = null;
     let fallbackAudioContext = null;
     let lastTelemetryHistoryRefresh = 0;
+    function toFiniteOrNull(value) {
+      if (value === null || value === undefined || value === '' || (typeof value === 'string' && !value.trim())) return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+    const weatherCache = new Map();
+    let weatherRequestId = 0;
+    let weatherAbortController = null;
+    let weatherModalOpen = false;
+    let weatherModalTab = 'now';
+    let weatherMapLayer = 'wind';
+    let weatherCharts = [];
 
     function cloudReady() {
       return !!(window.GranjaCloud && window.GranjaCloud.configured === true);
@@ -205,6 +267,13 @@
     // =========================================================================
     // 2. ESTADO CENTRAL DA APLICAÇÃO
     // =========================================================================
+    function createInitialWeatherState() {
+      return { city: '', resolvedName: '', admin1: '', latitude: null, longitude: null, timezone: '', timezoneAbbreviation: '',
+        temp: null, apparent: null, umid: null, dewPoint: null, pressure: null, clouds: null, precipitation: null, rain: null,
+        uv: null, vento: null, windDirection: null, windGusts: null, weatherCode: null, isDay: null, rainProbability: null,
+        sunrise: '', sunset: '', hourly: {}, daily: {}, source: 'Aguardando consulta', observedAt: '', lastUpdated: null,
+        loading: false, loaded: false, error: '' };
+    }
     function createInitialState() {
       const savedTheme = localStorage.getItem('gm_theme') || 'dark';
       return {
@@ -229,16 +298,7 @@
         route: 'dashboard',
 
         // Clima externo consultado na API Open-Meteo.
-        weather: {
-          city: '',
-          temp: null,
-          umid: null,
-          vento: null,
-          source: 'Aguardando consulta',
-          observedAt: '',
-          loading: false,
-          loaded: false
-        },
+        weather: createInitialWeatherState(),
 
         // Registro Diário Rápido
         registroTab: 'manejo', // manejo | despesas | vendas
@@ -493,58 +553,124 @@
         }
       },
 
-      // 3.2 Clima externo via Open-Meteo, usando a cidade salva da granja.
+      // 3.2 Clima externo via Open-Meteo, usando cidade e coordenadas resolvidas.
       WeatherService: {
-        async fetchLive() {
-          const city = state.config.cidade && state.config.cidade.trim();
-          if (!city) {
-            state.weather.source = 'Informe a cidade nas configuracoes';
-            state.weather.loading = false;
-            state.weather.loaded = true;
+        async fetchLive(force = false) {
+          const requestId = ++weatherRequestId;
+          if (weatherAbortController) weatherAbortController.abort();
+          const controller = new AbortController();
+          weatherAbortController = controller;
+          const cityInput = String(state.config.cidade || '').trim();
+          const refreshView = () => {
             if (state.user && state.route === 'dashboard') renderApp();
+            if (weatherModalOpen) renderWeatherModal();
+          };
+          if (!cityInput) {
+            Object.assign(state.weather, createInitialWeatherState(), { source: 'Informe a cidade nas configurações para consultar o clima.', loaded: true });
+            refreshView();
             return;
           }
           state.weather.loading = true;
-          state.weather.source = 'Consultando Open-Meteo...';
-          state.weather.temp = null;
-          state.weather.umid = null;
-          state.weather.vento = null;
-          state.weather.observedAt = '';
-          if (state.user && state.route === 'dashboard') renderApp();
+          state.weather.error = '';
+          state.weather.source = 'Consultando Open-Meteo…';
+          refreshView();
+          const timeout = setTimeout(() => controller.abort(), 20000);
+          const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+          const states = [
+            ['AC','Acre'],['AL','Alagoas'],['AP','Amapá'],['AM','Amazonas'],['BA','Bahia'],['CE','Ceará'],['DF','Distrito Federal'],
+            ['ES','Espírito Santo'],['GO','Goiás'],['MA','Maranhão'],['MT','Mato Grosso'],['MS','Mato Grosso do Sul'],['MG','Minas Gerais'],
+            ['PA','Pará'],['PB','Paraíba'],['PR','Paraná'],['PE','Pernambuco'],['PI','Piauí'],['RJ','Rio de Janeiro'],['RN','Rio Grande do Norte'],
+            ['RS','Rio Grande do Sul'],['RO','Rondônia'],['RR','Roraima'],['SC','Santa Catarina'],['SP','São Paulo'],['SE','Sergipe'],['TO','Tocantins']
+          ];
+          let parsedCity = cityInput, requestedState = null;
+          const suffix = cityInput.match(/(?:\s+-\s*|,\s*|\/\s*|\(\s*)([^()]+?)\s*\)?$/u);
+          if (suffix) {
+            const candidate = normalize(suffix[1]);
+            requestedState = states.find(item => normalize(item[0]) === candidate || normalize(item[1]) === candidate) || null;
+            if (requestedState) parsedCity = cityInput.slice(0, suffix.index).trim();
+          }
+          const cacheKey = normalize(cityInput);
           try {
-            const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=pt&countryCode=BR&format=json`;
-            const geoResponse = await fetch(geoUrl);
-            if (!geoResponse.ok) throw new Error('Geocoding HTTP ' + geoResponse.status);
-            const places = await geoResponse.json();
-            if (!places.results || !places.results.length) throw new Error('Cidade nao encontrada');
-            const place = places.results[0];
-            const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=auto`;
-            const forecastResponse = await fetch(forecastUrl);
-            if (!forecastResponse.ok) throw new Error('Forecast HTTP ' + forecastResponse.status);
-            const data = await forecastResponse.json();
-            const current = data.current;
-            const readings = current && [
-              Number(current.temperature_2m),
-              Number(current.relative_humidity_2m),
-              Number(current.wind_speed_10m)
-            ];
-            if (!readings || !readings.every(Number.isFinite)) throw new Error('Resposta sem leituras atuais completas');
-            state.weather.temp = Number(readings[0].toFixed(1));
-            state.weather.umid = Math.round(readings[1]);
-            state.weather.vento = Math.round(readings[2]);
-            state.weather.city = `${place.name}${place.admin1 ? ' - ' + place.admin1 : ''}`;
-            state.weather.source = 'Open-Meteo (consulta atual)';
-            state.weather.observedAt = current.time
-              ? `${String(current.time).replace('T', ' ')} ${data.timezone_abbreviation || ''}`.trim()
-              : '';
-            state.weather.loaded = true;
-            state.weather.loading = false;
-            if (state.user && state.route === 'dashboard') renderApp();
+            let place, data;
+            const cached = !force ? weatherCache.get(cacheKey) : null;
+            if (cached && Date.now() - cached.savedAt < 600000) {
+              place = cached.place; data = cached.data;
+              state.weather.source = 'Open-Meteo · cache atualizado recentemente';
+            } else {
+              const geoUrl = new URL('https://geocoding-api.open-meteo.com/v1/search');
+              geoUrl.search = new URLSearchParams({ name: parsedCity, count: '10', language: 'pt', countryCode: 'BR', format: 'json' }).toString();
+              const geoResponse = await fetch(geoUrl.toString(), { signal: controller.signal });
+              if (!geoResponse.ok) throw new Error('Não foi possível localizar a cidade (HTTP ' + geoResponse.status + ').');
+              const geo = await geoResponse.json();
+              const places = Array.isArray(geo.results) ? geo.results : [];
+              if (!places.length) throw new Error('Cidade não encontrada. Confira o nome e a UF.');
+              place = requestedState
+                ? (places.find(item => normalize(item.admin1) === normalize(requestedState[1])) || places[0])
+                : places[0];
+              const forecastUrl = new URL('https://api.open-meteo.com/v1/forecast');
+              const params = new URLSearchParams({
+                latitude: String(place.latitude), longitude: String(place.longitude),
+                current: 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,rain,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day',
+                hourly: 'temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,surface_pressure,weather_code',
+                daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,uv_index_max,sunrise,sunset',
+                timezone: 'auto', temperature_unit: 'celsius', wind_speed_unit: 'kmh', precipitation_unit: 'mm', forecast_days: '7'
+              });
+              forecastUrl.search = params.toString();
+              const forecastResponse = await fetch(forecastUrl.toString(), { signal: controller.signal });
+              if (!forecastResponse.ok) throw new Error('O serviço meteorológico respondeu com HTTP ' + forecastResponse.status + '.');
+              data = await forecastResponse.json();
+              weatherCache.set(cacheKey, { place, data, savedAt: Date.now() });
+            }
+            if (requestId !== weatherRequestId) return;
+            const current = data.current || {}, hourlySource = data.hourly || {}, dailySource = data.daily || {};
+            const hourlyTime = Array.isArray(hourlySource.time) ? hourlySource.time : [];
+            let hourIndex = hourlyTime.indexOf(current.time);
+            if (hourIndex < 0) {
+              hourIndex = hourlyTime.findIndex(value => String(value) >= String(current.time || ''));
+              if (hourIndex < 0) hourIndex = 0;
+            }
+            const currentValue = key => toFiniteOrNull(current[key]) ?? toFiniteOrNull(Array.isArray(hourlySource[key]) ? hourlySource[key][hourIndex] : null);
+            const hourlyKeys = ['temperature_2m','apparent_temperature','relative_humidity_2m','dew_point_2m','precipitation_probability','precipitation','wind_speed_10m','wind_direction_10m','wind_gusts_10m','uv_index','surface_pressure','weather_code'];
+            const dailyKeys = ['weather_code','temperature_2m_max','temperature_2m_min','precipitation_probability_max','precipitation_sum','wind_speed_10m_max','wind_gusts_10m_max','uv_index_max','sunrise','sunset'];
+            const hourly = {}, daily = {};
+            hourlyKeys.forEach(key => { hourly[key] = Array.isArray(hourlySource[key]) ? hourlySource[key].map(value => key === 'time' ? String(value) : toFiniteOrNull(value)) : []; });
+            hourly.time = hourlyTime.map(String);
+            dailyKeys.forEach(key => { daily[key] = Array.isArray(dailySource[key]) ? dailySource[key].map(value => ['sunrise','sunset'].includes(key) ? String(value || '') : toFiniteOrNull(value)) : []; });
+            const temperature = currentValue('temperature_2m');
+            if (temperature === null) throw new Error('A API não retornou temperatura válida para esta localização.');
+            let rainProbability = toFiniteOrNull(daily.precipitation_probability_max?.[0]);
+            if (rainProbability === null) {
+              const probabilities = hourly.precipitation_probability.slice(hourIndex, hourIndex + 24).filter(value => value !== null);
+              rainProbability = probabilities.length ? Math.max(...probabilities) : null;
+            }
+            const admin1 = String(place.admin1 || '');
+            const stateMatch = states.find(item => normalize(item[1]) === normalize(admin1));
+            const resolvedLabel = String(place.name || parsedCity) + (stateMatch ? ' - ' + stateMatch[0] : admin1 ? ' - ' + admin1 : '');
+            Object.assign(state.weather, {
+              city: resolvedLabel, resolvedName: String(place.name || parsedCity), admin1, latitude: toFiniteOrNull(place.latitude), longitude: toFiniteOrNull(place.longitude),
+              timezone: String(data.timezone || ''), timezoneAbbreviation: String(data.timezone_abbreviation || ''),
+              temp: temperature, apparent: currentValue('apparent_temperature'), umid: currentValue('relative_humidity_2m'),
+              dewPoint: currentValue('dew_point_2m'), pressure: currentValue('surface_pressure'), clouds: currentValue('cloud_cover'),
+              precipitation: currentValue('precipitation'), rain: currentValue('rain'), uv: currentValue('uv_index'),
+              vento: currentValue('wind_speed_10m'), windDirection: currentValue('wind_direction_10m'), windGusts: currentValue('wind_gusts_10m'),
+              weatherCode: currentValue('weather_code'), isDay: toFiniteOrNull(current.is_day), rainProbability,
+              sunrise: String(daily.sunrise?.[0] || ''), sunset: String(daily.sunset?.[0] || ''), hourly, daily,
+              source: 'Open-Meteo · consulta externa', observedAt: current.time ? String(current.time).replace('T',' ') + (data.timezone_abbreviation ? ' ' + data.timezone_abbreviation : '') : '',
+              lastUpdated: Date.now(), loading: false, loaded: true, error: ''
+            });
+            refreshView();
           } catch (error) {
-            state.weather.source = 'Indisponivel: ' + error.message;
-            state.weather.loaded = true;
-            state.weather.loading = false;
-            if (state.user && state.route === 'dashboard') renderApp();
+            if (requestId !== weatherRequestId) return;
+            const message = error && error.name === 'AbortError'
+              ? 'A consulta demorou mais que o esperado. Tente atualizar novamente.'
+              : (error && error.message ? error.message : 'Serviço meteorológico temporariamente indisponível.');
+            state.weather.loading = false; state.weather.loaded = true; state.weather.error = message;
+            state.weather.source = message;
+            console.warn('[Granja Modular] Consulta Open-Meteo:', error);
+            refreshView();
+          } finally {
+            clearTimeout(timeout);
+            if (requestId === weatherRequestId && weatherAbortController === controller) weatherAbortController = null;
           }
         }
       },
@@ -984,7 +1110,7 @@
       state.profile = 'poedeiras';
       state.route = 'dashboard';
       state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
-      state.weather = { city: '', temp: null, umid: null, vento: null, source: 'Consulta externa desativada na prévia', observedAt: '', loading: false, loaded: false };
+      state.weather = Object.assign(createInitialWeatherState(), { source: 'Consulta externa desativada na prévia', loaded: false });
       state.dataError = '';
       state.dataLoading = false;
       state.mobileMenuOpen = false;
@@ -1804,15 +1930,9 @@
       try {
         await Services.DataService.saveSettings(nextConfig);
         state.config = nextConfig;
-        state.weather.city = nextConfig.cidade;
-        state.weather.temp = null;
-        state.weather.umid = null;
-        state.weather.vento = null;
-        state.weather.observedAt = '';
-        state.weather.loaded = false;
-        state.weather.loading = false;
+        state.weather = createInitialWeatherState();
         renderApp();
-        await Services.WeatherService.fetchLive();
+        await Services.WeatherService.fetchLive(true);
         Services.NotificationService.toast('Configuracoes salvas nesta granja.', 'success');
       } catch (error) {
         Services.NotificationService.toast('Nao foi possivel salvar as configuracoes: ' + error.message, 'error');
