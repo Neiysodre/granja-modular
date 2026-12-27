@@ -74,9 +74,9 @@ O arquivo `cloud-bridge.js` implementa a ponte modular Firebase Web SDK 11.1.0: 
 - Crie um usuário dedicado por placa em Firebase Authentication (provedor e-mail/senha). O `DEVICE_UID` em `secrets.h` precisa ser igual ao UID desse usuário.
 - Cadastre em `devices/{DEVICE_UID}` os campos `farmId`, `active`, `mode` (`test` ou `sensor`) e `enabledMetrics` (array com os nomes de métricas permitidos). O `FARM_ID` do firmware precisa ser o ID do documento da granja.
 - O firmware lê essa configuração no boot e a cada 10 min. Desativar a placa ou trocar o modo no documento muda o comportamento sem regravar o ESP32.
-- No modo `sensor`, as funções de leitura física estão preparadas, mas retornam `NaN` até que os sensores reais sejam ligados e suas funções implementadas. Leituras inválidas são descartadas; não são apresentadas como medições físicas.
+- No modo `sensor`, as funções de leitura física estão preparadas, mas retornam `NaN` até que os sensores reais sejam ligados e suas funções implementadas. Leituras inválidas são descartadas; não são apresentadas como medições físicas. O heartbeat usa `batteryPct = -1` como marcador de bateria ainda não medida; `acOk = false` é o estado conservador enquanto o detector AC não estiver implementado.
 
-Os documentos de telemetria incluem o UID da placa nos IDs (`DEVICE_UID_metricKey` e `DEVICE_UID_metricKey_epochBucket`). Isso evita colisões quando duas placas publicam a mesma métrica na mesma granja. O campo `metricKey` permanece no documento para consultas e aplicação das permissões.
+A telemetria `sensor_latest` usa o caminho `sensor_latest/{metricKey}/devices/{DEVICE_UID}`: a métrica no caminho permite às Security Rules autorizar a leitura da métrica e cada placa tem seu próprio documento. O histórico usa IDs determinísticos `DEVICE_UID_metricKey_epochBucket`, evitando colisões na mesma janela de 5 minutos. O campo `metricKey` também permanece no documento para consulta e auditoria.
 
 O ciclo padrão envia `sensor_latest` e heartbeat a cada 2 min e histórico a cada 5 min. Para 12 métricas ou 2+ placas na mesma granja, configure `FORCE_FIVE_MIN_INTERVAL 1` em `secrets.h`. O firmware utiliza NTP UTC, renova o Firebase ID Token a cada 45 min e repete uma solicitação Firestore uma vez depois de HTTP 401.
 
