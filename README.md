@@ -80,7 +80,7 @@ A telemetria `sensor_latest` usa o caminho `sensor_latest/{metricKey}/devices/{D
 
 O ciclo padrão envia `sensor_latest` e heartbeat a cada 2 min e histórico a cada 5 min. Para 12 métricas ou 2+ placas na mesma granja, configure `FORCE_FIVE_MIN_INTERVAL 1` em `secrets.h`. O firmware utiliza NTP UTC, renova o Firebase ID Token a cada 45 min e repete uma solicitação Firestore uma vez depois de HTTP 401.
 
-**Observação TLS:** o método `HTTPClient::useBuiltinCACertBundle()` não faz parte de versões Arduino-ESP32 3.3.x. Para manter compatibilidade com o core 3.x, o firmware valida HTTPS usando raízes GTS R1/R4 incluídas no sketch; em cores 4.x, usa o bundle integrado quando disponível. A cadeia de certificados dos serviços pode mudar: atualize as CAs e valide a conexão antes de colocar o dispositivo em produção. Nunca habilite `setInsecure()`.
+**Observação TLS importante:** a API `HTTPClient::useBuiltinCACertBundle()` não está disponível no Arduino-ESP32 3.3.x verificado; por isso, o firmware 3.x usa as raízes GTS R1/R4 embarcadas no sketch, enquanto cores 4.x usam o bundle integrado quando disponível. Esse fallback com duas raízes é uma compatibilidade limitada, não um trust store completo. O próprio Google Trust Services alerta que suas cadeias e CAs emissoras não são estáticas, recomenda não fixar raízes/intermediárias e manter a lista de confiança atualizada pelo menos semestralmente. Antes de produção, substitua esse fallback por um bundle de CAs gerenciado/atualizável (ou use um core que ofereça bundle completo), teste os endpoints HTTPS e estabeleça processo de atualização do firmware. Nunca habilite `setInsecure()`.
 
 ### Backup do Firestore (repositório privado)
 
