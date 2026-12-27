@@ -30,8 +30,12 @@
  * TLS:
  * Arduino-ESP32 3.3.x não possui HTTPClient::useBuiltinCACertBundle().
  * Nesse core, o código usa raízes GTS R1/R4 fixadas abaixo via http.begin(url, PEM).
+ * Este fallback com duas raízes NÃO é um trust store completo e é limitado.
+ * O Google Trust Services alerta que as cadeias/CA emissoras podem mudar e
+ * recomenda não fixar raízes; mantenha o bundle atualizado pelo menos semestralmente.
+ * Planeje trocar o fallback por um bundle gerenciado antes de produção.
  * No core 4.x, usa http.useBuiltinCACertBundle() quando disponível.
- * A lista de CAs Google muda; atualize as raízes periodicamente. Não desative TLS.
+ * Nunca desative TLS com setInsecure().
  */
 
 #include <WiFi.h>
