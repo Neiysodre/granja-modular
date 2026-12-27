@@ -14,6 +14,14 @@
     const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
     if (!rawSource.includes(exportNeedle)) throw new Error('Ponto de extensão do editor de lotes não encontrado.');
     let source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
+    // O pacote legado continha um fetchLive antigo que sobrescrevia o WeatherService
+    // completo definido em index.html após a inicialização do módulo.
+    const legacyWeatherStart = source.indexOf('  Services.WeatherService.fetchLive=');
+    if (legacyWeatherStart >= 0) {
+      const legacyWeatherEnd = source.indexOf('  async function saveLayers(){', legacyWeatherStart);
+      if (legacyWeatherEnd < 0) throw new Error('Limite da sobrescrita legada do clima não encontrado.');
+      source = source.slice(0, legacyWeatherStart) + source.slice(legacyWeatherEnd);
+    }
     const attachmentAnchor = '  const Lot4 = {';
     const attachmentService = `  Services.AttachmentService = {
     async upload(recordId, file) {
