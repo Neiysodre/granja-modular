@@ -153,7 +153,7 @@ async function lookupMembershipByUid(uid) {
   return null;
 }
 
-async function ensureUserWorkspace(user, metadata = {}) {
+async function ensureUserWorkspaceInternal(user, metadata = {}) {
   assertCloudReady();
   if (!user || !user.uid) throw new Error('Usuário Firebase inválido.');
 
@@ -278,6 +278,25 @@ async function ensureUserWorkspace(user, metadata = {}) {
   const isAdmin = adminSnapshot.exists() && adminSnapshot.data().active === true;
   activeContext = { user, farmId, isAdmin, member, farm };
   return activeContext;
+}
+
+// Impede dois bootstraps concorrentes quando signUp e onAuthStateChanged
+// notificam a mesma sessão quase ao mesmo tempo.
+const workspaceTasks = new Map();
+
+function ensureUserWorkspace(user, metadata = {}) {
+  assertCloudReady();
+  if (!user || !user.uid) {
+    return Promise.reject(new Error('Usuário Firebase inválido.'));
+  }
+
+  const existing = workspaceTasks.get(user.uid);
+  if (existing) return existing;
+
+  const task = ensureUserWorkspaceInternal(user, metadata)
+    .finally(() => workspaceTasks.delete(user.uid));
+  workspaceTasks.set(user.uid, task);
+  return task;
 }
 
 function requireCurrentUser() {
