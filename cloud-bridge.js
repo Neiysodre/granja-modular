@@ -1002,11 +1002,12 @@ const AdminBridge = {
 
   async exportFullBackupJson() {
     assertCloudReady();
-    const [users, farms, devices, auditLogs] = await Promise.all([
+    const [users, farms, devices, auditLogs, publicTrace] = await Promise.all([
       this.listAllUsers(),
       this.listAllFarms(),
       this.listAllDevices(),
-      listCollection(['admin_audit_logs'])
+      listCollection(['admin_audit_logs']),
+      listCollection(['public_trace'])
     ]);
     const farmExports = await Promise.all(farms.map(async (farm) => {
       const collections = {};
@@ -1028,7 +1029,8 @@ const AdminBridge = {
       users: users,
       farms: farmExports,
       devices: devices,
-      admin_audit_logs: auditLogs
+      admin_audit_logs: auditLogs,
+      public_trace: publicTrace
     };
     downloadJson('granja-modular-backup-' + new Date().toISOString().slice(0, 10) + '.json', backup);
     return backup;
