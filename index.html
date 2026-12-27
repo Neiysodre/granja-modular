@@ -93,6 +93,8 @@
     .weather-storm-day{background:linear-gradient(115deg,#312e81 0%,#334155 55%,#1e293b 100%)}
     .weather-storm-night{background:linear-gradient(115deg,#090e1a 0%,#1e1b4b 55%,#312e81 100%)}
     .weather-widget:before{content:'';position:absolute;inset:auto -55px -105px auto;width:250px;height:250px;border-radius:50%;background:rgba(255,255,255,.10);z-index:-1}
+    .weather-widget-main{display:block;border:0;background:transparent;color:inherit;padding:0;cursor:pointer;font:inherit}
+    .weather-refresh{position:absolute;right:.75rem;top:.75rem}
     .weather-scene{position:relative;width:104px;height:92px;flex:0 0 104px;display:grid;place-items:center;overflow:hidden}
     .weather-sun{position:absolute;width:47px;height:47px;top:12px;left:27px;border-radius:50%;background:#fde68a;box-shadow:0 0 18px 7px rgba(253,230,138,.42),0 0 42px 13px rgba(251,191,36,.22);animation:weatherSunPulse 4.5s ease-in-out infinite}
     .weather-moon{position:absolute;width:43px;height:43px;top:12px;left:29px;border-radius:50%;background:#e0e7ff;box-shadow:0 0 22px 7px rgba(224,231,255,.28);animation:weatherMoonFloat 5s ease-in-out infinite}
@@ -635,6 +637,7 @@
             const hourly = {}, daily = {};
             hourlyKeys.forEach(key => { hourly[key] = Array.isArray(hourlySource[key]) ? hourlySource[key].map(value => key === 'time' ? String(value) : toFiniteOrNull(value)) : []; });
             hourly.time = hourlyTime.map(String);
+            daily.time = Array.isArray(dailySource.time) ? dailySource.time.map(String) : [];
             dailyKeys.forEach(key => { daily[key] = Array.isArray(dailySource[key]) ? dailySource[key].map(value => ['sunrise','sunset'].includes(key) ? String(value || '') : toFiniteOrNull(value)) : []; });
             const temperature = currentValue('temperature_2m');
             if (temperature === null) throw new Error('A API não retornou temperatura válida para esta localização.');
@@ -956,6 +959,7 @@
       localStorage.setItem('gm_theme', state.theme);
       applyTheme();
       renderApp();
+      if (weatherModalOpen) renderWeatherModal();
     }
 
     function applyTheme() {
@@ -1170,7 +1174,7 @@
       const weatherClass = 'weather-' + condition.kind + '-' + (isDay ? 'day' : 'night');
       const apparent = weatherText(weather.apparent, 1, '°');
       const windDirection = weatherDirectionCardinal(weather.windDirection);
-      const city = weather.city ? escapeHtml(weather.city) : 'Cidade não configurada';
+      const city = escapeHtml(weather.city || state.config.cidade || 'Cidade não configurada');
       const temperature = hasData ? weatherText(weather.temp, 1, '°') : '—';
       const refreshLabel = weather.loading ? 'Atualizando…' : 'Atualizar';
       const conditionLabel = hasData ? condition.label : (weather.loading ? 'Consultando condições externas' : 'Clima aguardando configuração');
@@ -1340,6 +1344,7 @@
         <footer class='flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400'><span>${w.loading ? 'Atualizando dados externos…' : 'Previsão meteorológica externa'}</span><button type='button' onclick='Services.WeatherService.fetchLive(true)' ${w.loading ? 'disabled' : ''} class='font-extrabold text-agro-700 hover:underline disabled:opacity-50 dark:text-agro-300'>Atualizar dados</button></footer>
       </section></div>`;
       if (weatherModalTab === '24h') initWeatherCharts();
+      root.querySelector('.weather-modal')?.focus();
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
     function renderDashboard() {
@@ -2261,6 +2266,7 @@
 
     function renderApp() {
       try {
+        if (weatherModalOpen && state.route !== 'dashboard') closeWeatherModal();
         destroyCharts();
         const root = document.getElementById('app');
         if (!root) return;
