@@ -140,7 +140,7 @@
     /* Sistema visual compartilhado — fora do escopo isolado do módulo meteorológico. */
     #app .gm-main-content {
       width: 100%;
-      max-width: 80rem;
+      max-width: 90rem;
       min-width: 0;
       overflow-x: clip;
     }
@@ -525,7 +525,7 @@
     /* Breakpoints dinâmicos: celular, tablet, desktop e telas largas. */
     @media (max-width: 639px) {
       #app .gm-main-content {
-        padding: .9rem .8rem calc(7.35rem + env(safe-area-inset-bottom));
+        padding: 1rem 1rem calc(7.35rem + env(safe-area-inset-bottom));
       }
       #app .gm-main-content [class~="grid-cols-2"] {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -559,7 +559,7 @@
     }
     @media (min-width: 640px) and (max-width: 1023px) {
       #app .gm-main-content {
-        padding: 1.25rem 1.4rem calc(7.35rem + env(safe-area-inset-bottom));
+        padding: 1.5rem 1.5rem calc(7.35rem + env(safe-area-inset-bottom));
       }
       #app .gm-main-content [class~="lg:grid-cols-2"] {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -577,18 +577,18 @@
     }
     @media (min-width: 1024px) {
       #app .gm-main-content {
-        padding: 1.5rem clamp(1.25rem, 2vw, 2rem);
+        padding: 1.5rem;
         padding-bottom: 2rem;
       }
       #app .gm-bottom-nav { display: none; }
       #app .gm-main-content [class~="h-64"] { height: clamp(15rem, 20vw, 19rem); }
     }
     @media (min-width: 1280px) {
-      #app .gm-main-content { max-width: 80rem; }
+      #app .gm-main-content { max-width: 90rem; }
       #app .gm-main-content [class~="h-64"] { max-height: 19rem; }
     }
     @media (min-width: 1536px) {
-      #app .gm-main-content { max-width: 84rem; }
+      #app .gm-main-content { max-width: 90rem; }
     }
     @media (max-height: 520px) and (max-width: 1023px) {
       #app .gm-main-content { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
