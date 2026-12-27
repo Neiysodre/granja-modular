@@ -88,3 +88,15 @@ A consulta ao GitHub não permitiu confirmar acesso nem visibilidade `private` d
 
 O agendamento previsto é 03:00 em São Luís (06:00 UTC), com retenção de 30 dias e execução manual por `workflow_dispatch`. A política atual do GitHub de suspender cron após 60 dias sem atividade aplica-se a repositórios públicos; mantenha a aba Actions monitorada mesmo no repositório privado.
 
+## Frontend Firebase — Lote 3
+
+O `index.html` existente foi preservado como base visual e passou a carregar `cloud-bridge.js` como módulo ES. A autenticação do frontend usa Firebase Authentication; o cadastro exige o aceite da versão dos Termos de Uso e da Política de Privacidade/LGPD, com registro de data e versão no documento de usuário.
+
+O arquivo `firebase-config.js` está presente com valores de exemplo para evitar uma referência quebrada e permitir que a aplicação abra em **Modo Demo**. Substitua seus campos pelos valores públicos do Firebase Web App para habilitar o acesso; não coloque tokens privados, senhas ou chaves de Service Account nele. O arquivo `firebase-config.example.js` continua como modelo.
+
+O Dashboard agora recebe `sensor_latest` por `onSnapshot`, exibe somente as métricas liberadas em `member.allowedMetrics` (ou todas para Super Admin), distingue `MODO TESTE`, calcula `ONLINE/OFFLINE` com base no heartbeat e permite escolher a placa quando mais de um ESP32 estiver cadastrado. O painel Energia AC utiliza as amostras booleanas de `ac_ok` nas últimas 24 horas, sem inferir AC ou bateria em intervalos sem telemetria.
+
+A navegação inferior mobile e o hash routing foram adicionados. O resumo financeiro do Dashboard e o acesso à rota Financeiro são ocultados para membros sem `canViewFinancials`. A restrição das abas internas de despesas/vendas e das demais projeções financeiras será concluída no Lote 4.
+
+**Estado da migração:** registros, lotes, configurações, autenticação e telemetria do frontend estão ligados à ponte Firebase no código da branch. Anexos antigos ainda usam temporariamente o Supabase até sua substituição por Cloudinary no Lote 4. As configurações reais do Firebase, as regras e os índices precisam ser publicados no Console Firebase antes dos testes autenticados. A branch não foi mesclada à `main`.
+
