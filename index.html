@@ -2,7 +2,11 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="description" content="Gestão de granjas familiares de postura e corte." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/granja-modular.svg" type="image/svg+xml" />
   <title>Granja Modular — Gestão Inteligente para Pequenas Granjas</title>
 
   <!-- Fonte Inter -->
@@ -45,8 +49,12 @@
   <!-- Bibliotecas: Lucide Icons e Chart.js -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Supabase permanece temporariamente apenas para anexos legados. -->
   <script src="./supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Firebase é opcional; sem firebase-config.js, o app inicia em Modo Demo. -->
+  <script src="./firebase-config.js" onerror="window.GRANJA_CLOUD_CONFIG = window.GRANJA_CLOUD_CONFIG || {}; "></script>
+  <script type="module" src="./cloud-bridge.js"></script>
 
   <style>
     * { -webkit-tap-highlight-color: transparent; }
@@ -64,6 +72,12 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
     .dark ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.55); }
+    body { padding-bottom: env(safe-area-inset-bottom); }
+    .gm-bottom-nav { padding-bottom: max(.55rem, env(safe-area-inset-bottom)); }
+    .gm-bottom-nav button { min-height: 3.35rem; }
+    @media (min-width: 1024px) { .gm-bottom-nav { display: none; } }
+    @media (max-width: 1023px) { main.gm-main-content { padding-bottom: 6.75rem; } }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #10b981; outline-offset: 2px; }
 
   </style>
 </head>
