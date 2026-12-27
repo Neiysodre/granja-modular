@@ -29,7 +29,7 @@ const ALL_METRICS = Object.freeze([...STARTER_METRICS, ...ADVANCED_METRICS]);
 const FARM_SUBCOLLECTIONS = Object.freeze([
   'members', 'settings', 'flocks', 'records', 'relays',
   'sensor_latest', 'sensor_history', 'sanitary', 'closed_flocks',
-  'limits', 'telemetry'
+  'closed_flock_finance', 'limits', 'telemetry'
 ]);
 
 function looksConfigured(value) {
@@ -607,15 +607,30 @@ const FlocksBridge = {
     if (!source.exists()) throw new Error('Lote não encontrado.');
     const data = source.data();
     const closedRef = farmDoc(farmId, 'closed_flocks', safeText(flockId));
+    const financeRef = farmDoc(farmId, 'closed_flock_finance', safeText(flockId));
+    const canStoreFinancialSummary = activeContext?.isAdmin === true
+      || activeContext?.member?.role === 'owner'
+      || activeContext?.member?.canViewFinancials === true;
+    const { sales, expenses, realizedBalance, ...operationalSummary } = summary || {};
     const batch = writeBatch(db);
     batch.set(closedRef, {
       ...data,
-      ...summary,
+      ...operationalSummary,
       originalId: flockId,
       status: 'closed',
       closedAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
+    if (canStoreFinancialSummary) {
+      batch.set(financeRef, {
+        flockId: safeText(flockId),
+        sales: Number(sales || 0),
+        expenses: Number(expenses || 0),
+        realizedBalance: Number(realizedBalance || 0),
+        updatedAt: serverTimestamp(),
+        updatedBy: requireCurrentUser().uid
+      }, { merge: true });
+    }
     batch.delete(sourceRef);
     await batch.commit();
     return true;
@@ -623,17 +638,33 @@ const FlocksBridge = {
 
   async removeClosed(farmId, flockId) {
     assertCloudReady();
-    await deleteDoc(farmDoc(farmId, 'closed_flocks', safeText(flockId)));
+    const batch = writeBatch(db);
+    batch.delete(farmDoc(farmId, 'closed_flocks', safeText(flockId)));
+    batch.delete(farmDoc(farmId, 'closed_flock_finance', safeText(flockId)));
+    await batch.commit();
     return true;
   },
 
-  async listClosed(farmId) {
+  async listClosed(farmId, includeFinancials = null) {
     assertCloudReady();
+    const safeFarmId = assertFarmId(farmId);
     const result = await getDocs(query(
-      collection(db, 'farms', assertFarmId(farmId), 'closed_flocks'),
+      collection(db, 'farms', safeFarmId, 'closed_flocks'),
       orderBy('closedAt', 'desc')
     ));
-    return docsArray(result);
+    const flocks = docsArray(result);
+    const mayReadFinancials = includeFinancials === true
+      || (includeFinancials === null && (
+        activeContext?.isAdmin === true
+        || activeContext?.member?.role === 'owner'
+        || activeContext?.member?.canViewFinancials === true
+      ));
+    if (!mayReadFinancials || !flocks.length) return flocks;
+    const settled = await Promise.all(flocks.map(async (flock) => {
+      const finance = await getDoc(farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)));
+      return { flock, finance: snapshotObject(finance) || {} };
+    }));
+    return settled.map(({ flock, finance }) => ({ ...flock, ...finance }));
   }
 };
 
@@ -1124,7 +1155,10 @@ const PrivacyBridge = {
       getDoc(doc(db, 'farms', farmId)),
       SettingsBridge.get(farmId),
       FlocksBridge.list(farmId),
-      FlocksBridge.listClosed(farmId),
+      FlocksBridge.listClosed(
+        farmId,
+        context.isAdmin === true || member.role === 'owner' || member.canViewFinancials === true
+      ),
       RecordsBridge.list(farmId, member.canViewFinancials === true, context.isAdmin === true),
       SanitaryBridge.list(farmId),
       Promise.all(allowedMetrics.map(async (metric) => {
