@@ -6,7 +6,7 @@ import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/11.1.
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
   signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup,
-  sendPasswordResetEmail, signOut, updateProfile
+  sendPasswordResetEmail, verifyPasswordResetCode, confirmPasswordReset, signOut, updateProfile
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
 import {
   getFirestore, doc, collection, collectionGroup, getDoc, getDocs,
@@ -327,10 +327,13 @@ const AuthBridge = {
     });
   },
 
-  async signUp({ name, email, password, farmName, city }) {
+  async signUp({ name, email, password, farmName, city, termsAccepted = false }) {
     assertCloudReady();
-    if (!safeText(email) || !password || String(password).length < 6) {
-      throw new Error('Informe um e-mail válido e uma senha com pelo menos 6 caracteres.');
+    if (!safeText(email) || !password || String(password).length < 8) {
+      throw new Error('Informe um e-mail válido e uma senha com pelo menos 8 caracteres.');
+    }
+    if (termsAccepted !== true) {
+      throw new Error('É necessário aceitar os Termos de Uso e a Política de Privacidade/LGPD.');
     }
     const metadata = {
       name: safeText(name),
@@ -343,7 +346,14 @@ const AuthBridge = {
       if (name) {
         await updateProfile(credentials.user, { displayName: safeText(name) });
       }
-      return await ensureUserWorkspace(credentials.user, metadata);
+      const context = await ensureUserWorkspace(credentials.user, metadata);
+      await setDoc(doc(db, 'users', credentials.user.uid), {
+        termsAccepted: true,
+        termsVersion: '2026-12-27',
+        termsAcceptedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      return context;
     } finally {
       pendingWorkspaceMetadata = null;
     }
@@ -375,6 +385,20 @@ const AuthBridge = {
       url: window.location.href.split('#')[0],
       handleCodeInApp: false
     });
+    return true;
+  },
+
+  async verifyPasswordResetCode(code) {
+    assertCloudReady();
+    return verifyPasswordResetCode(auth, safeText(code));
+  },
+
+  async completePasswordReset(code, newPassword) {
+    assertCloudReady();
+    if (String(newPassword || '').length < 8) {
+      throw new Error('A nova senha deve ter pelo menos 8 caracteres.');
+    }
+    await confirmPasswordReset(auth, safeText(code), String(newPassword));
     return true;
   },
 
