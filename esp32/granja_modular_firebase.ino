@@ -103,6 +103,7 @@ static const char* AUTH_REFRESH_URL =
 
 static const unsigned long CONFIG_REFRESH_MS = 10UL * 60UL * 1000UL;
 static const unsigned long TOKEN_REFRESH_MS = 45UL * 60UL * 1000UL;
+static const unsigned long AUTH_RETRY_MS = 30000UL;
 static const unsigned long LATEST_INTERVAL_MS = 120UL * 1000UL;
 static const unsigned long HISTORY_INTERVAL_SEC = 300UL;
 static const unsigned long WIFI_RETRY_MS = 15000UL;
@@ -134,6 +135,7 @@ bool ntpRequested = false;
 bool hasAttemptedTelemetry = false;
 
 unsigned long tokenIssuedAtMs = 0;
+unsigned long lastAuthAttemptMs = 0;
 unsigned long lastConfigRefreshMs = 0;
 unsigned long lastTelemetryAtMs = 0;
 unsigned long lastWifiAttemptMs = 0;
@@ -223,6 +225,7 @@ bool parseJson(const String& input, JsonDocument& document) {
 }
 
 bool signInWithPassword() {
+  lastAuthAttemptMs = millis();
   JsonDocument request;
   request["email"] = DEVICE_EMAIL;
   request["password"] = DEVICE_PASSWORD;
@@ -302,7 +305,12 @@ bool refreshFirebaseToken() {
 }
 
 bool ensureAuthentication(bool forceRefresh = false) {
-  if (!authReady || idToken.isEmpty()) return signInWithPassword();
+  if (!authReady || idToken.isEmpty()) {
+    if (lastAuthAttemptMs != 0 && millis() - lastAuthAttemptMs < AUTH_RETRY_MS) {
+      return false;
+    }
+    return signInWithPassword();
+  }
 
   if (forceRefresh || millis() - tokenIssuedAtMs >= TOKEN_REFRESH_MS) {
     return refreshFirebaseToken();
@@ -473,7 +481,7 @@ float readCo2Ppm() { return NAN; }               // Sensor NDIR
 float readBeddingHumidityPct() { return NAN; }   // Sensor de umidade de cama
 float readWaterFlowLitersHour() { return NAN; }  // Sensor de vazão
 float readBatteryPercentage() { return NAN; }    // Divisor/monitor de bateria
-bool readAcOkSensor() { return false; }          // Adaptar ao detector AC antes de usar em produção
+bool readAcOkSensor(bool &value) { (void)value; return false; } // true quando sensor AC físico estiver implementado
 
 bool validateNumericMetric(const String& key, double value) {
   if (!isfinite(value)) return false;
@@ -511,7 +519,15 @@ bool readMetric(const String& key, MetricSample& sample) {
 
   if (key == "ac_ok") {
     sample.isBoolean = true;
-    sample.boolValue = (deviceMode == "test") ? true : readAcOkSensor();
+    if (deviceMode == "test") {
+      sample.boolValue = true;
+      sample.valid = true;
+      return true;
+    }
+    if (!readAcOkSensor(sample.boolValue)) {
+      Serial.println("[SENSOR] ac_ok descartado: detector AC físico ainda não implementado.");
+      return false;
+    }
     sample.valid = true;
     return true;
   }
@@ -587,13 +603,22 @@ void addSensorWrite(
   bool history,
   long historyBucket
 ) {
-  // Prefixo UID evita colisões quando duas placas publicam a mesma métrica na granja.
-  String documentId = String(DEVICE_UID) + "_" + sample.key;
-  if (history) documentId += "_" + String(historyBucket);
+  String documentId = sample.key;
+  if (history) {
+    // Prefixo UID evita colisões na mesma janela de histórico.
+    documentId = String(DEVICE_UID) + "_" + sample.key + "_" + String(historyBucket);
+  }
 
   JsonObject write = writes.add<JsonObject>();
   JsonObject update = write["update"].to<JsonObject>();
-  update["name"] = farmDocumentName(history ? "sensor_history" : "sensor_latest", documentId);
+  if (history) {
+    update["name"] = farmDocumentName("sensor_history", documentId);
+  } else {
+    // Agrupa leituras pela métrica e mantém uma subcoleção por ESP32.
+    // Isso permite validar o metricKey pela variável do caminho nas Rules.
+    update["name"] = farmDocumentName("sensor_latest", sample.key)
+      + "/devices/" + String(DEVICE_UID);
+  }
 
   JsonObject fields = update["fields"].to<JsonObject>();
   writeStringField(fields, "farmId", FARM_ID);
