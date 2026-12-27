@@ -62,3 +62,29 @@ Nunca coloque no frontend, neste repositório público ou em arquivos versionado
 
 O Worker e as regras ainda exigem configuração/deploy nos respectivos consoles. Não considere a persistência Firebase, os uploads ou os alertas operacionais até concluir essas etapas e testar as permissões com contas de usuário e dispositivo.
 
+## Integração Firebase — Lote 2
+
+O arquivo `cloud-bridge.js` implementa a ponte modular Firebase Web SDK 11.1.0: Authentication (e-mail/senha e Google), workspace inicial, leituras e gravações Firestore, telemetria, registros, lotes, configurações, alertas, anexos Cloudinary, localização, painel administrativo e exportação LGPD. Ele ainda não foi conectado ao `index.html`; essa integração visual e a troca controlada do provedor serão feitas nos lotes de frontend. Até lá, o site publicado continua no provedor anterior.
+
+### ESP32-WROOM
+
+- Plataforma: Arduino-ESP32 3.x.
+- Biblioteca adicional: **ArduinoJson 7.x** (instalar pelo Gerenciador de Bibliotecas da Arduino IDE).
+- Copie `esp32/secrets.example.h` para `esp32/secrets.h` e preencha os valores localmente. O arquivo real `secrets.h` está ignorado pelo Git.
+- Crie um usuário dedicado por placa em Firebase Authentication (provedor e-mail/senha). O `DEVICE_UID` em `secrets.h` precisa ser igual ao UID desse usuário.
+- Cadastre em `devices/{DEVICE_UID}` os campos `farmId`, `active`, `mode` (`test` ou `sensor`) e `enabledMetrics` (array com os nomes de métricas permitidos). O `FARM_ID` do firmware precisa ser o ID do documento da granja.
+- O firmware lê essa configuração no boot e a cada 10 min. Desativar a placa ou trocar o modo no documento muda o comportamento sem regravar o ESP32.
+- No modo `sensor`, as funções de leitura física estão preparadas, mas retornam `NaN` até que os sensores reais sejam ligados e suas funções implementadas. Leituras inválidas são descartadas; não são apresentadas como medições físicas.
+
+Os documentos de telemetria incluem o UID da placa nos IDs (`DEVICE_UID_metricKey` e `DEVICE_UID_metricKey_epochBucket`). Isso evita colisões quando duas placas publicam a mesma métrica na mesma granja. O campo `metricKey` permanece no documento para consultas e aplicação das permissões.
+
+O ciclo padrão envia `sensor_latest` e heartbeat a cada 2 min e histórico a cada 5 min. Para 12 métricas ou 2+ placas na mesma granja, configure `FORCE_FIVE_MIN_INTERVAL 1` em `secrets.h`. O firmware utiliza NTP UTC, renova o Firebase ID Token a cada 45 min e repete uma solicitação Firestore uma vez depois de HTTP 401.
+
+**Observação TLS:** o método `HTTPClient::useBuiltinCACertBundle()` não faz parte de versões Arduino-ESP32 3.3.x. Para manter compatibilidade com o core 3.x, o firmware valida HTTPS usando raízes GTS R1/R4 incluídas no sketch; em cores 4.x, usa o bundle integrado quando disponível. A cadeia de certificados dos serviços pode mudar: atualize as CAs e valide a conexão antes de colocar o dispositivo em produção. Nunca habilite `setInsecure()`.
+
+### Backup do Firestore (repositório privado)
+
+A consulta ao GitHub não permitiu confirmar acesso nem visibilidade `private` de `Neiysodre/granja-modular-backups`; por segurança, nenhum arquivo de backup foi enviado ao repositório público. O pacote com `.github/workflows/firestore-backup.yml`, `scripts/backup-firestore.mjs` e instruções de configuração foi entregue separadamente nesta conversa. Envie-o manualmente somente depois de confirmar que o repositório de destino está **Private**, e configure o Secret `FIREBASE_SERVICE_ACCOUNT_JSON`.
+
+O agendamento previsto é 03:00 em São Luís (06:00 UTC), com retenção de 30 dias e execução manual por `workflow_dispatch`. A política atual do GitHub de suspender cron após 60 dias sem atividade aplica-se a repositórios públicos; mantenha a aba Actions monitorada mesmo no repositório privado.
+
