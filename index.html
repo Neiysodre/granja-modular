@@ -583,6 +583,125 @@
       }
     };
 
+    // =========================================================================
+    // 3.3 CAMADA FIREBASE ATIVA — Supabase fica somente como compatibilidade temporária do armazenamento antigo de anexos até o Lote 4.
+    // =========================================================================
+    Services.AuthService = {
+      async login(email, password) {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: configure firebase-config.js para habilitar login e sincronização.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signIn(email, password); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível entrar na conta Firebase.'; renderApp(); }
+      },
+      async register({ name, email, granja, cidade, password, termsAccepted }) {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: o cadastro ficará bloqueado até configurar o Firebase.'; renderApp(); return; }
+        if (termsAccepted !== true) { state.authError = 'É obrigatório aceitar os Termos de Uso e a Política de Privacidade/LGPD.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signUp({ name, email, farmName: granja, city: cidade, password, termsAccepted }); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível criar a conta Firebase.'; renderApp(); }
+      },
+      async loginGoogle() {
+        if (!cloudReady()) { state.authError = 'MODO DEMO: configure o Firebase antes de habilitar o login Google.'; renderApp(); return; }
+        state.authError = '';
+        try { const context = await GranjaCloud.AuthBridge.signInGoogle(); await loadUserData(context); }
+        catch (error) { state.authError = error.message || 'Não foi possível entrar com Google.'; renderApp(); }
+      },
+      async resetPassword(email) {
+        if (!cloudReady()) { state.authError = 'Firebase ainda não está configurado.'; renderApp(); return; }
+        try {
+          await GranjaCloud.AuthBridge.resetPassword(email); state.authError = ''; state.authView = 'login';
+          Services.NotificationService.toast('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.', 'success'); renderApp();
+        } catch (error) { state.authError = error.message || 'Não foi possível enviar o link de recuperação.'; renderApp(); }
+      },
+      async updatePassword(password) {
+        if (!cloudReady() || !state.passwordResetCode) { state.authError = 'O link de redefinição expirou ou é inválido. Solicite um novo e-mail.'; renderApp(); return; }
+        try {
+          await GranjaCloud.AuthBridge.completePasswordReset(state.passwordResetCode, password);
+          state.passwordResetCode = ''; state.authView = 'login'; state.authError = '';
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+          Services.NotificationService.toast('Senha atualizada. Entre com a nova senha.', 'success'); renderApp();
+        } catch (error) { state.authError = error.message || 'Não foi possível atualizar a senha.'; renderApp(); }
+      },
+      configurationRequired() { state.authError = 'Firebase não configurado. Copie firebase-config.example.js para firebase-config.js e preencha os dados públicos do Firebase Web.'; renderApp(); },
+      async logout() {
+        try {
+          if (cloudReady() && GranjaCloud.AuthBridge.currentUser()) await GranjaCloud.AuthBridge.signOut();
+          clearFarmData(); state.user = null; state.authView = 'login'; state.dataError = ''; renderApp();
+        } catch (error) { Services.NotificationService.toast('Não foi possível encerrar a sessão: ' + error.message, 'error'); }
+      }
+    };
+
+    Services.DataService = {
+      async load(context) {
+        if (!cloudReady()) throw new Error('Firebase não configurado.');
+        if (!context || !context.user || !context.farmId) throw new Error('A sessão não possui uma granja vinculada. Verifique a associação do usuário no Firebase.');
+        const farmId = context.farmId, member = context.member || {};
+        const [settings, flocks, records, devices] = await Promise.all([
+          GranjaCloud.SettingsBridge.get(farmId), GranjaCloud.FlocksBridge.list(farmId),
+          GranjaCloud.RecordsBridge.list(farmId, member.canViewFinancials === true, context.isAdmin === true),
+          GranjaCloud.SensorBridge.listFarmDevices(farmId).catch(() => [])
+        ]);
+        state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true;
+        state.allowedMetrics = state.isAdmin ? [...GranjaCloud.ALL_METRICS] : (Array.isArray(member.allowedMetrics) ? member.allowedMetrics.filter(key => GranjaCloud.ALL_METRICS.includes(key)) : []);
+        state.devices = devices;
+        state.selectedDeviceUid = devices.some(device => device.id === state.selectedDeviceUid) ? state.selectedDeviceUid : (devices[0]?.id || null);
+        const general = settings.general || {};
+        state.config = { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' };
+        state.profile = ['poedeiras', 'corte'].includes(general.perfil) ? general.perfil : null;
+        state.weather.city = state.config.cidade; state.lotes = flocks; state.registros = records;
+        state.user = { id: context.user.uid, name: context.user.displayName || context.user.email || 'Produtor', email: context.user.email || '' };
+        state.dataLoading = false; state.dataError = '';
+        state.telemetry = { latest: {}, history: [], loading: true, historyLoading: false, error: '' };
+        if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
+        if (state.allowedMetrics.length) {
+          telemetryUnsubscribe = GranjaCloud.SensorBridge.subscribeLatest(farmId, state.allowedMetrics, state.isAdmin,
+            (latest) => { if (state.farmId !== farmId) return; state.telemetry.latest = latest; state.telemetry.loading = false; if (state.user && ['dashboard', 'alertas'].includes(state.route)) renderApp(); },
+            (error, metricKey) => { state.telemetry.error = 'Acesso à métrica ' + metricKey + ': ' + error.message; }
+          );
+        } else state.telemetry.loading = false;
+        renderApp();
+        if (state.config.cidade) Services.WeatherService.fetchLive();
+        await this.refreshTelemetryHistory(); startTelemetryPolling();
+      },
+      async saveSettings(data) { await GranjaCloud.SettingsBridge.save(state.farmId, Object.assign({}, data, { perfil: state.profile })); return true; },
+      async insert(table, data) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.add(state.farmId, data);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.add(state.farmId, data);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async update(table, id, data) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.update(state.farmId, id, data);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.update(state.farmId, id, data);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async remove(table, id) {
+        if (table === 'records') return GranjaCloud.RecordsBridge.remove(state.farmId, id);
+        if (table === 'flocks') return GranjaCloud.FlocksBridge.remove(state.farmId, id);
+        throw new Error('Coleção ainda não suportada pela camada Firebase: ' + table);
+      },
+      async refreshTelemetryHistory() {
+        if (!cloudReady() || !state.farmId || !state.allowedMetrics.length) return;
+        state.telemetry.historyLoading = true;
+        try {
+          const history = await GranjaCloud.SensorBridge.fetchHistory(state.farmId, state.allowedMetrics, state.isAdmin, 288);
+          if (!state.farmId) return;
+          const cutoff = Date.now() - 86400000;
+          state.telemetry.history = history.filter(item => timestampMillis(item.createdAt) >= cutoff);
+          state.telemetry.error = ''; lastTelemetryHistoryRefresh = Date.now();
+        } catch (error) { state.telemetry.error = error.message || 'Falha ao carregar o histórico de sensores.'; }
+        finally { state.telemetry.historyLoading = false; if (state.user && ['dashboard', 'alertas'].includes(state.route)) renderApp(); }
+      }
+    };
+
+    Services.TelemetryService = {
+      async refreshLatest() { if (!state.farmId || state.telemetry.historyLoading) return; await Services.DataService.refreshTelemetryHistory(); },
+      async selectDevice(deviceUid) {
+        state.selectedDeviceUid = deviceUid || null;
+        state.telemetry.latest = Object.fromEntries(Object.entries(state.telemetry.latest).filter(([key]) => key.startsWith(String(state.selectedDeviceUid) + ':')));
+        renderApp(); await Services.DataService.refreshTelemetryHistory();
+      }
+    };
+
     function clearFarmData() {
       if (telemetryPollingTimer !== null) {
         clearInterval(telemetryPollingTimer);
