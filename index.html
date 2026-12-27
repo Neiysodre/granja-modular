@@ -1658,18 +1658,20 @@
         { id: 'rastreabilidade', label: 'Rastreabilidade', icon: 'qr-code' },
         { id: 'config', label: 'Configuracoes', icon: 'settings' }
       ];
+      const visibleNavItems = navItems.filter(item => item.id !== 'financeiro' || state.isAdmin || state.member?.canViewFinancials === true);
       const viewMap = {
         dashboard: renderDashboard, registro: renderRegistro, lotes: renderLotes,
         financeiro: renderFinanceiro, alertas: renderAlertas, racao: renderRacao,
         sanitario: renderSanitario, rastreabilidade: renderRastreabilidade, config: renderConfig
       };
+      if (state.route === 'financeiro' && !state.isAdmin && state.member?.canViewFinancials !== true) state.route = 'dashboard';
       const renderCurrentView = viewMap[state.route] || renderDashboard;
       return `
         <div class="min-h-screen flex bg-slate-50 dark:bg-night-900">
           ${state.mobileMenuOpen ? `<div onclick="state.mobileMenuOpen=false; renderApp()" class="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"></div>` : ''}
           <aside class="fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white dark:bg-night-950 border-r border-slate-200 dark:border-slate-800/80 flex flex-col transition-transform duration-200 ${state.mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}">
             <div class="p-4 flex items-center gap-3 border-b border-slate-100 dark:border-slate-800/80"><div class="w-9 h-9 rounded-xl bg-gradient-to-br from-agro-500 to-emerald-700 text-white flex items-center justify-center"><i data-lucide="sprout" class="w-5 h-5"></i></div><div class="min-w-0"><p class="font-extrabold text-sm truncate">Granja Modular</p><p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(state.config.granjaNome)}</p></div></div>
-            <nav class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Navegacao principal">${navItems.map(item => `<button onclick="setRoute('${item.id}')" aria-current="${state.route === item.id ? 'page' : 'false'}" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2.5 ${state.route === item.id ? 'bg-agro-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-800'}"><i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i><span class="truncate">${item.label}</span></button>`).join('')}</nav>
+            <nav class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Navegacao principal">${visibleNavItems.map(item => `<button onclick="setRoute('${item.id}')" aria-current="${state.route === item.id ? 'page' : 'false'}" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2.5 ${state.route === item.id ? 'bg-agro-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-800'}"><i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i><span class="truncate">${item.label}</span></button>`).join('')}</nav>
             <div class="p-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold truncate">${escapeHtml(state.user?.name || 'Usuario')}</p><p class="text-[10px] text-slate-500 truncate">${escapeHtml(state.user?.email || '')}</p></div><button onclick="Services.AuthService.logout()" title="Sair da conta" class="p-1.5 rounded-lg text-slate-400 hover:text-red-500"><i data-lucide="log-out" class="w-4 h-4"></i></button></div>
           </aside>
           <div class="flex-1 min-w-0 flex flex-col">
@@ -1677,8 +1679,15 @@
               <div class="flex items-center gap-2"><button onclick="state.mobileMenuOpen=!state.mobileMenuOpen; renderApp()" aria-label="Abrir menu" class="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-night-800"><i data-lucide="menu" class="w-5 h-5"></i></button><span class="text-xs font-semibold text-slate-500">${state.profile ? 'Perfil da granja' : 'Escolha o perfil'}</span><div class="inline-flex bg-slate-100 dark:bg-night-800 p-1 rounded-xl text-[11px] font-bold"><button onclick="setProfile('poedeiras')" aria-pressed="${state.profile === 'poedeiras'}" class="px-2.5 py-1 rounded-lg ${state.profile === 'poedeiras' ? 'bg-amber-500 text-white' : 'text-slate-500 dark:text-slate-400'}">Poedeiras</button><button onclick="setProfile('corte')" aria-pressed="${state.profile === 'corte'}" class="px-2.5 py-1 rounded-lg ${state.profile === 'corte' ? 'bg-agro-600 text-white' : 'text-slate-500 dark:text-slate-400'}">Corte</button></div></div>
               <button onclick="toggleTheme()" aria-label="Alternar tema" class="p-2 rounded-xl bg-slate-100 dark:bg-night-800"><i data-lucide="${state.theme === 'dark' ? 'sun' : 'moon'}" class="w-4 h-4 text-amber-400"></i></button>
             </div></header>
-            <main class="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">${renderCurrentView()}</main>
+            <main class="gm-main-content flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">${renderCurrentView()}</main>
           </div>
+          <nav class="gm-bottom-nav fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-night-950/95 backdrop-blur px-2 pt-2 lg:hidden" aria-label="Navegação móvel">
+            <button onclick="setRoute('dashboard')" aria-current="${state.route === 'dashboard' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'dashboard' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="home" class="w-5 h-5"></i><span>Início</span></button>
+            <button onclick="setRoute('registro')" aria-current="${state.route === 'registro' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'registro' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="clipboard-plus" class="w-5 h-5"></i><span>Registro</span></button>
+            <button onclick="setRoute('lotes')" aria-current="${state.route === 'lotes' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'lotes' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="layers" class="w-5 h-5"></i><span>Lotes</span></button>
+            <button onclick="setRoute('alertas')" aria-current="${state.route === 'alertas' ? 'page' : 'false'}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold ${state.route === 'alertas' ? 'text-agro-700 dark:text-agro-300' : 'text-slate-600 dark:text-slate-300'}"><i data-lucide="bell-ring" class="w-5 h-5"></i><span>Alertas</span></button>
+            <button onclick="state.mobileMenuOpen=!state.mobileMenuOpen; renderApp()" aria-label="Abrir menu" aria-expanded="${state.mobileMenuOpen}" class="flex flex-col items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300"><i data-lucide="menu" class="w-5 h-5"></i><span>Menu</span></button>
+          </nav>
         </div>`;
     }
 
@@ -1698,6 +1707,7 @@
 
         if (state.user) {
           if (state.route === 'financeiro') initFinanceiroCharts();
+          if (state.route === 'dashboard') initEnergyChart();
         }
       } catch (err) {
         console.error('Erro ao renderizar aplicação:', err);
