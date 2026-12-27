@@ -15,8 +15,8 @@
     const attachmentAnchor = '  const Lot4 = {';
     const attachmentService = `  Services.AttachmentService = {
     async upload(recordId, file) {
-      if (!state.farmId || !Cloud?.configured) throw new Error('Firebase/Worker não configurados para anexos.');
-      const asset = await Cloud.uploadComprovante(state.farmId, file);
+      if (!state.farmId || !window.GranjaCloud?.configured) throw new Error('Firebase/Worker não configurados para anexos.');
+      const asset = await window.GranjaCloud.uploadComprovante(state.farmId, file);
       return {
         url: asset.url,
         publicId: asset.publicId,
