@@ -1183,7 +1183,7 @@
       const city = escapeHtml(weather.city || state.config.cidade || 'Cidade não configurada');
       const temperature = hasData ? weatherText(weather.temp, 1, '°') : '—';
       const refreshLabel = weather.loading ? 'Atualizando…' : 'Atualizar';
-      const conditionLabel = hasData ? condition.label : (weather.loading ? 'Consultando condições externas' : 'Clima aguardando configuração');
+      const conditionLabel = hasData ? condition.label : (weather.loading ? 'Consultando condições externas' : state.config.cidade ? 'Dados meteorológicos indisponíveis' : 'Clima aguardando configuração');
       const details = weather.error ? escapeHtml(weather.error) : (weather.observedAt ? 'Atualizado em ' + escapeHtml(weather.observedAt) : state.config.cidade ? 'Toque para consultar previsão e detalhes' : 'Configure a cidade da granja para consultar o clima');
       return `<section class='weather-widget ${weatherClass}'>
         <button type='button' class='weather-widget-main relative z-[1] w-full text-left pr-20 sm:pr-24' onclick='openWeatherModal()' aria-haspopup='dialog' aria-label='Abrir detalhes do clima externo'>
@@ -1218,7 +1218,7 @@
       weatherModalOpen = true; weatherModalTab = 'now';
       renderWeatherModal();
       document.addEventListener('keydown', weatherModalKeydown);
-      if (!state.weather.loaded && state.config.cidade) Services.WeatherService.fetchLive();
+      if (!state.weather.loaded && !state.weather.loading && state.config.cidade) Services.WeatherService.fetchLive();
     }
     function closeWeatherModal() {
       if (!weatherModalOpen) return;
