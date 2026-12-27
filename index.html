@@ -629,7 +629,8 @@
             if (requestId !== weatherRequestId) return;
             const current = data.current || {}, hourlySource = data.hourly || {}, dailySource = data.daily || {};
             const hourlyTime = Array.isArray(hourlySource.time) ? hourlySource.time : [];
-            let hourIndex = hourlyTime.indexOf(current.time);
+            const currentHour = String(current.time || '').slice(0,13);
+            let hourIndex = hourlyTime.findIndex(value => String(value).slice(0,13) === currentHour);
             if (hourIndex < 0) {
               hourIndex = hourlyTime.findIndex(value => String(value) >= String(current.time || ''));
               if (hourIndex < 0) hourIndex = 0;
@@ -1286,7 +1287,8 @@
       const h = state.weather.hourly || {}, times = Array.isArray(h.time) ? h.time : [];
       if (!times.length) return;
       const currentTime = String(state.weather.observedAt || '').slice(0,16).replace(' ','T');
-      let start = times.indexOf(currentTime);
+      const currentHour = currentTime.slice(0,13);
+      let start = times.findIndex(value => String(value).slice(0,13) === currentHour);
       if (start < 0) { start = times.findIndex(value => value >= currentTime); if (start < 0) start = 0; }
       const end = Math.min(start + 24, times.length);
       const labels = times.slice(start,end).map(value => String(value).slice(11,16));
