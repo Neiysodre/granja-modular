@@ -782,6 +782,20 @@
       background-image:linear-gradient(to bottom right,var(--gm-accent),var(--gm-accent-2))!important;
     }
     #app .gm-bottom-nav button[aria-current="page"] { background-color:var(--gm-accent-soft)!important; }
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="bg-agro-600"] {
+      background-color:var(--gm-accent)!important;
+      color:var(--gm-accent-text)!important;
+      border-color:var(--gm-accent-border);
+    }
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="hover:bg-agro-700"]:hover {
+      background-color:var(--gm-accent-hover)!important;
+    }
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="text-agro-500"],
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="text-agro-600"],
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="text-agro-700"],
+    #modal-root [role="dialog"]:not(.weather-modal) [class~="dark:text-agro-300"] {
+      color:var(--gm-accent-link)!important;
+    }
     #app header.sticky,
     #modal-root [role="dialog"]:not(.weather-modal) > header,
     #modal-root [role="dialog"]:not(.weather-modal) > footer {
@@ -795,11 +809,11 @@
       border:1px solid var(--gm-accent-border);
       background-color:var(--gm-accent-soft);
     }
-    button:focus-visible:not(.weather-widget),
-    a:focus-visible:not(.weather-widget),
-    input:focus-visible:not([type="checkbox"]):not([type="radio"]),
-    select:focus-visible,
-    textarea:focus-visible {
+    button:focus-visible:not(.weather-widget):not(.weather-modal *),
+    a:focus-visible:not(.weather-widget):not(.weather-modal *),
+    input:focus-visible:not([type="checkbox"]):not([type="radio"]):not(.weather-modal *),
+    select:focus-visible:not(.weather-modal *),
+    textarea:focus-visible:not(.weather-modal *) {
       outline-color:var(--gm-accent)!important;
     }
     #app :focus-visible:not(.weather-widget *):not(.weather-modal *) {
@@ -1189,13 +1203,19 @@
       const humidity = toFiniteOrNull(weather.umid);
       let ambient3 = palette.ambient[2];
       let itu = toFiniteOrNull(weather.itu);
+      const vpd = toFiniteOrNull(weather.vpd);
       if (itu === null && temp !== null && temp >= -10 && temp <= 60 && humidity !== null && humidity >= 0 && humidity <= 100) {
         itu = 0.8 * temp + (humidity / 100) * (temp - 14.4) + 46.4;
       }
       if (itu !== null && Number.isFinite(itu) && itu >= 0 && itu <= 120) {
+        /* Faixas alinhadas à referência avícola já exibida pelo painel de clima. */
         if (itu > 84) ambient3 = isDark ? '#e11d48' : '#be123c';
         else if (itu > 80) ambient3 = isDark ? '#fb923c' : '#c2410c';
-        else if (itu <= 74) ambient3 = isDark ? '#34d399' : '#047857';
+        else if (itu > 72) ambient3 = isDark ? '#fbbf24' : '#92400e';
+        else ambient3 = isDark ? '#34d399' : '#047857';
+      } else if (vpd !== null && Number.isFinite(vpd) && vpd >= 0 && vpd <= 5) {
+        /* VPD usa apenas faixas informativas já descritas no módulo, sem declarar estresse térmico. */
+        if (vpd < .4 || vpd > 1.6) ambient3 = isDark ? '#fbbf24' : '#92400e';
         else ambient3 = isDark ? '#22d3ee' : '#0e7490';
       }
 
