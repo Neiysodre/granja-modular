@@ -71,9 +71,13 @@
     if (!source.includes(attachmentAnchor)) throw new Error('Ponto de integração de anexos não encontrado.');
     source = source.replace(attachmentAnchor, attachmentService + attachmentAnchor);
     const attachmentListOld = "        const attachments=Array.isArray(r.anexos)?r.anexos:[];";
-    const attachmentListNew = "        const attachments=(Array.isArray(r.anexos)?r.anexos:[]).filter(a=>a&&((typeof a.path==='string'&&a.path)||/^https:/i.test(String(a.url||a.attachmentUrl||''))));\n        if(!attachments.length&&/^https:/i.test(String(r.attachmentUrl||'')))attachments.push({url:r.attachmentUrl,name:'Comprovante'});";
+    const attachmentListNew = "        const attachments=(Array.isArray(r.anexos)?r.anexos:[]).filter(a=>a&&((typeof a.path==='string'&&a.path)||String(a.url||a.attachmentUrl||'').startsWith('https://res.cloudinary.com/')));\n        if(!attachments.length&&String(r.attachmentUrl||'').startsWith('https://res.cloudinary.com/'))attachments.push({url:r.attachmentUrl,name:'Comprovante'});";
     if (!source.includes(attachmentListOld)) throw new Error('Lista de anexos do histórico não localizada.');
     source = source.replace(attachmentListOld, attachmentListNew);
+    const attachmentMergeOld = "const updated={...record,anexos:[...(record.anexos||[]),...uploads],attachmentUrl:uploads[uploads.length-1].url,updatedAt:new Date().toISOString()};";
+    const attachmentMergeNew = "const previousAttachments=Array.isArray(record.anexos)?record.anexos:(String(record.attachmentUrl||'').startsWith('https://res.cloudinary.com/')?[{url:record.attachmentUrl,name:'Comprovante'}]:[]);const updated={...record,anexos:[...previousAttachments,...uploads],attachmentUrl:uploads[uploads.length-1].url,updatedAt:new Date().toISOString()};";
+    if (!source.includes(attachmentMergeOld)) throw new Error('Persistência de anexos do registro não localizada.');
+    source = source.replace(attachmentMergeOld, attachmentMergeNew);
     const attachmentLabelOld = "${esc(a.name||'Abrir comprovante')} ↗</button>`).join('') }";
     const attachmentLabelNew = "${esc(a.name||'Abrir comprovante')}${a.type||a.format?` · ${esc(a.type||a.format)}`:''} ↗</button>`).join('') }";
     if (!source.includes(attachmentLabelOld)) {
