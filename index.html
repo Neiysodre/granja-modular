@@ -667,9 +667,11 @@
             refreshView();
           } catch (error) {
             if (requestId !== weatherRequestId) return;
+            const details = error && error.message ? error.message : '';
+            const knownFailure = /Cidade não encontrada|Não foi possível localizar|HTTP \d+|coordenadas válidas|temperatura válida/i.test(details);
             const message = error && error.name === 'AbortError'
               ? 'A consulta demorou mais que o esperado. Tente atualizar novamente.'
-              : (error && error.message ? error.message : 'Serviço meteorológico temporariamente indisponível.');
+              : (knownFailure ? details : 'Não foi possível consultar o clima agora. Verifique sua conexão e tente novamente.');
             state.weather.loading = false; state.weather.loaded = true; state.weather.error = message;
             state.weather.source = message;
             console.warn('[Granja Modular] Consulta Open-Meteo:', error);
@@ -1175,7 +1177,8 @@
       const isDay = toFiniteOrNull(weather.isDay) !== null ? Number(weather.isDay) === 1 : hour >= 6 && hour < 18;
       const condition = getWeatherCondition(weather.weatherCode);
       const weatherClass = 'weather-' + condition.kind + '-' + (isDay ? 'day' : 'night');
-      const apparent = weatherText(weather.apparent, 1, '°');
+      const apparentValue = toFiniteOrNull(weather.apparent);
+      const apparent = apparentValue === null ? '—' : weatherText(apparentValue, 1, ' °C');
       const windDirection = weatherDirectionCardinal(weather.windDirection);
       const city = escapeHtml(weather.city || state.config.cidade || 'Cidade não configurada');
       const temperature = hasData ? weatherText(weather.temp, 1, '°') : '—';
@@ -1186,11 +1189,11 @@
         <button type='button' class='weather-widget-main relative z-[1] w-full text-left pr-20 sm:pr-24' onclick='openWeatherModal()' aria-haspopup='dialog' aria-label='Abrir detalhes do clima externo'>
           <div class='flex items-start justify-between gap-3'>
             <div class='min-w-0 flex-1'>
-              <span class='inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-[10px] font-extrabold tracking-wide'>☁ CLIMA EXTERNO · OPEN-METEO</span>
+              <span class='inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-[10px] font-extrabold tracking-wide'>☁ Clima externo (Open-Meteo)</span>
               <p class='mt-2 text-xs font-semibold text-white/85'>${city}</p>
-              <p class='mt-1 text-4xl sm:text-5xl font-extrabold tracking-tight'>${temperature}<span class='ml-1 text-2xl'>C</span></p>
+              <p class='mt-1 text-4xl sm:text-5xl font-extrabold tracking-tight'>${temperature}<span class='ml-1 text-2xl'>${hasData ? 'C' : ''}</span></p>
               <p class='mt-1 text-sm font-semibold text-white/95'>${escapeHtml(conditionLabel)}</p>
-              <p class='mt-1 text-[11px] text-white/75'>Sensação ${hasData ? apparent + 'C' : '—'} · Umidade ${weatherText(weather.umid,0,'%')}</p>
+              <p class='mt-1 text-[11px] text-white/75'>Sensação ${apparent} · Umidade ${weatherText(weather.umid,0,'%')}</p>
             </div>
             ${renderWeatherScene(condition,isDay)}
           </div>
