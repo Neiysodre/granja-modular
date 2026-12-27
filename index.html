@@ -671,9 +671,65 @@
       }
     }
 
+
+    /* Atmosfera dinâmica: uma única camada fixa, sem filtros ou trabalho contínuo de renderização. */
+    @property --gm-ambient-1 {
+      syntax: "<color>";
+      inherits: true;
+      initial-value: #10b981;
+    }
+    @property --gm-ambient-2 {
+      syntax: "<color>";
+      inherits: true;
+      initial-value: #0ea5e9;
+    }
+    @property --gm-ambient-accent {
+      syntax: "<color>";
+      inherits: true;
+      initial-value: #f59e0b;
+    }
+    :root {
+      --gm-ambient-1: #10b981;
+      --gm-ambient-2: #0ea5e9;
+      --gm-ambient-accent: #f59e0b;
+      --gm-ambient-opacity: .065;
+      transition: --gm-ambient-1 .8s ease, --gm-ambient-2 .8s ease, --gm-ambient-accent .8s ease;
+    }
+    html.dark { --gm-ambient-opacity: .14; }
+    html:not(.dark) { --gm-ambient-opacity: .065; }
+    #gm-ambient-layer {
+      position: fixed;
+      z-index: 0;
+      inset: 0;
+      pointer-events: none;
+      opacity: var(--gm-ambient-opacity);
+      background-image:
+        radial-gradient(ellipse at 5% 8%, color-mix(in srgb, var(--gm-ambient-1) 88%, transparent) 0%, transparent 57%),
+        radial-gradient(ellipse at 96% 16%, color-mix(in srgb, var(--gm-ambient-2) 82%, transparent) 0%, transparent 54%),
+        radial-gradient(ellipse at 52% 105%, color-mix(in srgb, var(--gm-ambient-accent) 24%, transparent) 0%, transparent 48%);
+      background-repeat: no-repeat;
+      transition: opacity .45s ease;
+    }
+    #app {
+      position: relative;
+      z-index: 1;
+    }
+    #app > .min-h-screen.flex.bg-slate-50,
+    #app > .min-h-screen.flex.bg-gradient-to-br {
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+    #modal-root { position: relative; z-index: 80; }
+    @media (prefers-reduced-motion: reduce) {
+      :root { transition: none !important; }
+      #gm-ambient-layer { transition: none !important; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
+  <div id="gm-ambient-layer" aria-hidden="true"></div>
+
   <!-- Raiz principal da aplicação -->
   <div id="app"></div>
 
@@ -688,6 +744,8 @@
     // 1. UTILITÁRIOS GLOBAIS E FORMATAÇÃO
     // =========================================================================
     let activeCharts = [];
+    let ambientColorsEnabled = true;
+    try { ambientColorsEnabled = localStorage.getItem('gm_ambient_colors') !== 'false'; } catch (_) {}
     // Supabase permanece temporariamente apenas para anexos legados durante a transição.
     const SUPABASE_CONFIG = window.GRANJA_SUPABASE_CONFIG || {};
     const supabaseClient = window.supabase && SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey
@@ -702,6 +760,108 @@
       const number = Number(value);
       return Number.isFinite(number) ? number : null;
     }
+
+
+    function setAmbientColorsEnabled(enabled) {
+      ambientColorsEnabled = enabled === true;
+      try { localStorage.setItem('gm_ambient_colors', ambientColorsEnabled ? 'true' : 'false'); } catch (_) {}
+      const status = document.getElementById('gm-ambient-status');
+      if (status) status.textContent = ambientColorsEnabled ? 'Ativado' : 'Desativado';
+      updateAmbientTheme();
+    }
+
+    function updateAmbientTheme() {
+      const html = document.documentElement;
+      const layer = document.getElementById('gm-ambient-layer');
+      if (!layer) return;
+
+      if (!ambientColorsEnabled) {
+        html.style.setProperty('--gm-ambient-opacity', '0');
+        html.dataset.gmAmbient = 'off';
+        return;
+      }
+
+      const isDark = html.classList.contains('dark');
+      const weather = state.weather || {};
+      const route = state.route || 'dashboard';
+      let key = 'default';
+
+      if (route === 'dashboard') {
+        const code = toFiniteOrNull(weather.weatherCode);
+        const temperature = toFiniteOrNull(weather.temp);
+        if (code !== null && temperature !== null) {
+          const condition = getWeatherCondition(code);
+          const isDay = toFiniteOrNull(weather.isDay) !== null
+            ? Number(weather.isDay) === 1
+            : true;
+          if (condition.kind === 'clear') key = isDay ? 'clearDay' : 'clearNight';
+          else if (condition.kind === 'rain' || condition.kind === 'storm') key = 'rain';
+          else key = 'cloudy';
+        }
+      } else if (route === 'lotes') {
+        key = 'lotes';
+      } else if (route === 'registro') {
+        key = state.registroTab === 'despesas'
+          ? 'registroExpenses'
+          : state.registroTab === 'vendas' ? 'registroSales' : 'registroManejo';
+      } else if (route === 'config') {
+        key = 'config';
+      } else if (route === 'financeiro') {
+        key = 'financeiro';
+      } else if (route === 'alertas') {
+        key = 'alertas';
+      }
+
+      const palettes = {
+        dark: {
+          default: ['#0f766e', '#059669', '#f59e0b'],
+          clearDay: ['#d97706', '#059669', '#fbbf24'],
+          cloudy: ['#64748b', '#0f766e', '#94a3b8'],
+          rain: ['#0f766e', '#4338ca', '#38bdf8'],
+          clearNight: ['#312e81', '#047857', '#818cf8'],
+          lotes: ['#059669', '#0f766e', '#34d399'],
+          registroManejo: ['#059669', '#0f766e', '#34d399'],
+          registroExpenses: ['#b45309', '#be123c', '#f59e0b'],
+          registroSales: ['#059669', '#0891b2', '#34d399'],
+          config: ['#475569', '#64748b', '#94a3b8'],
+          financeiro: ['#0f766e', '#b45309', '#f59e0b'],
+          alertas: ['#475569', '#0f766e', '#f59e0b']
+        },
+        light: {
+          default: ['#6ee7b7', '#67e8f9', '#fcd34d'],
+          clearDay: ['#fcd34d', '#6ee7b7', '#fbbf24'],
+          cloudy: ['#cbd5e1', '#94a3b8', '#64748b'],
+          rain: ['#5eead4', '#a5b4fc', '#38bdf8'],
+          clearNight: ['#a5b4fc', '#6ee7b7', '#818cf8'],
+          lotes: ['#6ee7b7', '#99f6e4', '#34d399'],
+          registroManejo: ['#6ee7b7', '#99f6e4', '#34d399'],
+          registroExpenses: ['#fde68a', '#fecdd3', '#f59e0b'],
+          registroSales: ['#6ee7b7', '#a5f3fc', '#34d399'],
+          config: ['#cbd5e1', '#e2e8f0', '#94a3b8'],
+          financeiro: ['#99f6e4', '#fde68a', '#fbbf24'],
+          alertas: ['#cbd5e1', '#99f6e4', '#fbbf24']
+        }
+      };
+
+      const selected = (palettes[isDark ? 'dark' : 'light'][key] || palettes[isDark ? 'dark' : 'light'].default);
+      let accent = selected[2];
+
+      // ITU externo já disponível no state: altera apenas a luz ambiente, nunca os cartões ou alertas.
+      const temp = toFiniteOrNull(weather.temp);
+      const humidity = toFiniteOrNull(weather.umid);
+      if (temp !== null && temp >= -10 && temp <= 60 && humidity !== null && humidity >= 0 && humidity <= 100) {
+        const itu = 0.8 * temp + (humidity / 100) * (temp - 14.4) + 46.4;
+        if (itu > 84) accent = isDark ? '#fb7185' : '#fda4af';
+        else if (itu > 80) accent = isDark ? '#f59e0b' : '#fbbf24';
+      }
+
+      html.style.setProperty('--gm-ambient-1', selected[0]);
+      html.style.setProperty('--gm-ambient-2', selected[1]);
+      html.style.setProperty('--gm-ambient-accent', accent);
+      html.style.setProperty('--gm-ambient-opacity', isDark ? '.14' : '.065');
+      html.dataset.gmAmbient = key;
+    }
+
     const weatherCache = new Map();
     let weatherRequestId = 0;
     let weatherAbortController = null;
@@ -2780,6 +2940,16 @@
       return `
         <div class="space-y-5 animate-view max-w-5xl mx-auto">
           <div><h2 class="text-xl sm:text-2xl font-extrabold">Configuracoes da granja</h2><p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Nome, cidade para consulta meteorologica e exportacao dos dados salvos.</p></div>
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/85 p-3.5 dark:border-slate-700 dark:bg-night-800/85">
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold">Cores dinâmicas de ambiente</p>
+              <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Adapta suavemente o fundo ao clima e à tela atual.</p>
+            </div>
+            <label for="gm-ambient-toggle" class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <input id="gm-ambient-toggle" type="checkbox" class="h-5 w-5 accent-agro-600" aria-label="Ativar ou desativar as cores dinâmicas de ambiente" onchange="setAmbientColorsEnabled(this.checked)" ${ambientColorsEnabled ? 'checked' : ''} />
+              <span id="gm-ambient-status">${ambientColorsEnabled ? 'Ativado' : 'Desativado'}</span>
+            </label>
+          </div>
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onsubmit="event.preventDefault(); saveConfigForm()" class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3.5">
               <h3 class="font-bold text-sm">Identificacao e localizacao</h3>
@@ -2896,6 +3066,7 @@
           window.GM4.afterRender?.();
           if (state.pix?.open) window.GM4.renderPixModal?.();
         }
+        updateAmbientTheme();
       } catch (err) {
         console.error('Erro ao renderizar aplicação:', err);
         const root = document.getElementById('app');
