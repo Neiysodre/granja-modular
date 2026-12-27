@@ -96,10 +96,58 @@
     // 1. UTILITÁRIOS GLOBAIS E FORMATAÇÃO
     // =========================================================================
     let activeCharts = [];
+    // Supabase permanece temporariamente apenas para anexos legados durante a transição.
     const SUPABASE_CONFIG = window.GRANJA_SUPABASE_CONFIG || {};
     const supabaseClient = window.supabase && SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey
       ? window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey)
       : null;
+    let telemetryUnsubscribe = null;
+    let telemetryPollingTimer = null;
+    let fallbackAudioContext = null;
+    let lastTelemetryHistoryRefresh = 0;
+
+    function cloudReady() {
+      return !!(window.GranjaCloud && window.GranjaCloud.configured === true);
+    }
+
+    function timestampMillis(value) {
+      if (!value) return 0;
+      if (typeof value.toMillis === 'function') return value.toMillis();
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function formatDuration(ms) {
+      if (!Number.isFinite(ms) || ms < 0) return '—';
+      const minutes = Math.floor(ms / 60000);
+      const hours = Math.floor(minutes / 60);
+      const remainder = minutes % 60;
+      return hours ? hours + ' h ' + String(remainder).padStart(2, '0') + ' min' : remainder + ' min';
+    }
+
+    // Som por ação do usuário: verifica Tone antes de usar e reutiliza um único AudioContext.
+    async function playAlertTone() {
+      if (typeof Tone !== 'undefined' && Tone && typeof Tone.start === 'function') {
+        await Tone.start();
+        if (!window.__gmToneSynth && typeof Tone.Synth === 'function') window.__gmToneSynth = new Tone.Synth().toDestination();
+        if (window.__gmToneSynth) { window.__gmToneSynth.triggerAttackRelease('A5', '8n'); return; }
+      }
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!fallbackAudioContext) fallbackAudioContext = new AudioContextClass();
+      if (fallbackAudioContext.state === 'suspended') await fallbackAudioContext.resume();
+      const oscillator = fallbackAudioContext.createOscillator();
+      const gain = fallbackAudioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, fallbackAudioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.12, fallbackAudioContext.currentTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, fallbackAudioContext.currentTime + 0.22);
+      oscillator.connect(gain);
+      gain.connect(fallbackAudioContext.destination);
+      oscillator.start();
+      oscillator.stop(fallbackAudioContext.currentTime + 0.23);
+    }
 
     function formatBRL(val) {
       return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -114,16 +162,22 @@
         .replace(/'/g, '&#39;');
     }
 
-    function copyTextToClipboard(text, successMsg) {
+    async function copyTextToClipboard(text, successMsg) {
       try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(String(text));
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = String(text);
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const copied = document.execCommand('copy');
+          ta.remove();
+          if (!copied) throw new Error('Fallback de cópia indisponível.');
+        }
         Services.NotificationService.toast(successMsg || 'Copiado para a área de transferência!', 'success');
       } catch (e) {
         Services.NotificationService.toast('Não foi possível copiar automaticamente.', 'warning');
@@ -159,6 +213,11 @@
         authView: 'login', // login | cadastro | recuperar
         user: null,
         farmId: null,
+        member: null,
+        isAdmin: false,
+        allowedMetrics: [],
+        devices: [],
+        selectedDeviceUid: null,
         dataLoading: false,
         dataError: '',
         authError: '',
@@ -187,12 +246,12 @@
 
         lotes: [],
         config: { granjaNome: '', cidade: '' },
-        telemetry: { latest: null, loading: false, error: '' }
+        telemetry: { latest: {}, history: [], loading: true, historyLoading: false, error: '' },
+        passwordResetCode: ''
       };
     }
 
     const state = createInitialState();
-    let telemetryPollingTimer = null;
 
     // =========================================================================
     // 3. Camada de acesso a dados e servicos realmente configurados.
