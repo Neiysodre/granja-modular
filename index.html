@@ -1891,6 +1891,11 @@
             initEnergyChart();
           }
         }
+        // Executa pós-render do módulo do Lote 4 inclusive nas chamadas do roteador legado.
+        if (window.GM4) {
+          window.GM4.afterRender?.();
+          if (state.pix?.open) window.GM4.renderPixModal?.();
+        }
       } catch (err) {
         console.error('Erro ao renderizar aplicação:', err);
         const root = document.getElementById('app');
