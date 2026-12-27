@@ -169,6 +169,7 @@
         // Registro Diário Rápido
         registroTab: 'manejo', // manejo | despesas | vendas
         registros: [],
+        attachmentUploads: {},
 
         lotes: [],
         config: { granjaNome: '', cidade: '' }
@@ -332,6 +333,54 @@
         },
         async remove(table, id) {
           const { error } = await supabaseClient.from(table).delete().eq('id', id).eq('farm_id', state.farmId);
+          if (error) throw error;
+        }
+      },
+
+      AttachmentService: {
+        async upload(recordId, file) {
+          if (!supabaseClient || !state.farmId) {
+            throw new Error('Entre na conta da granja antes de enviar arquivos.');
+          }
+          const supportedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
+          if (!supportedTypes.includes(file.type)) {
+            throw new Error('Use uma imagem JPEG, PNG, WebP, HEIC ou HEIF, ou um PDF.');
+          }
+          if (file.size > 10 * 1024 * 1024) {
+            throw new Error('Cada arquivo deve ter no máximo 10 MB.');
+          }
+          if (!window.crypto || typeof window.crypto.randomUUID !== 'function') {
+            throw new Error('Este navegador não oferece identificadores seguros para anexos.');
+          }
+          const extension = (file.name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const path = `${state.farmId}/${recordId}/${window.crypto.randomUUID()}${extension ? '.' + extension : ''}`;
+          const { error } = await supabaseClient.storage.from('farm-attachments').upload(path, file, {
+            contentType: file.type,
+            upsert: false
+          });
+          if (error) throw error;
+          return {
+            path,
+            name: file.name,
+            type: file.type,
+            size: file.size,
+            uploadedAt: new Date().toISOString()
+          };
+        },
+        async download(path) {
+          if (!state.farmId || !path.startsWith(`${state.farmId}/`)) {
+            throw new Error('Anexo não pertence a esta granja.');
+          }
+          const { data, error } = await supabaseClient.storage.from('farm-attachments').download(path);
+          if (error) throw error;
+          return data;
+        },
+        async remove(paths) {
+          if (!state.farmId || !paths.every(path => typeof path === 'string' && path.startsWith(`${state.farmId}/`))) {
+            throw new Error('Há anexos fora desta granja.');
+          }
+          if (!paths.length) return;
+          const { error } = await supabaseClient.storage.from('farm-attachments').remove(paths);
           if (error) throw error;
         }
       },
@@ -699,13 +748,86 @@
     }
 
     async function deleteRegistro(id) {
+      const registro = state.registros.find(item => item.id === id);
+      if (!registro) return;
       try {
         await Services.DataService.remove('records', id);
         state.registros = state.registros.filter(r => r.id !== id);
-        Services.NotificationService.toast('Lancamento removido da granja.', 'info');
+        let cleanupError = null;
+        const attachments = getRecordAttachments(registro);
+        if (attachments.length) {
+          try {
+            await Services.AttachmentService.remove(attachments.map(item => item.path));
+          } catch (error) {
+            cleanupError = error;
+          }
+        }
+        Services.NotificationService.toast(
+          cleanupError
+            ? 'Lancamento removido, mas nao foi possivel apagar todos os anexos: ' + cleanupError.message
+            : 'Lancamento e anexos removidos da granja.',
+          cleanupError ? 'warning' : 'info'
+        );
         renderApp();
       } catch (error) {
         Services.NotificationService.toast('Nao foi possivel remover o lancamento: ' + error.message, 'error');
+      }
+    }
+
+    function getRecordAttachments(registro) {
+      return Array.isArray(registro.anexos)
+        ? registro.anexos.filter(item => item && typeof item.path === 'string' && item.path)
+        : [];
+    }
+
+    async function uploadRecordAttachments(recordId, fileList) {
+      const files = Array.from(fileList || []);
+      const registro = state.registros.find(item => item.id === recordId);
+      if (!registro || !files.length || state.attachmentUploads[recordId]) return;
+
+      state.attachmentUploads[recordId] = true;
+      renderApp();
+      const uploaded = [];
+      try {
+        for (const file of files) {
+          const attachment = await Services.AttachmentService.upload(recordId, file);
+          uploaded.push(attachment);
+        }
+        const updated = Object.assign({}, registro, {
+          anexos: [...getRecordAttachments(registro), ...uploaded]
+        });
+        await Services.DataService.update('records', recordId, updated);
+        state.registros = state.registros.map(item => item.id === recordId ? updated : item);
+        Services.NotificationService.toast('Anexos privados enviados e vinculados ao lancamento.', 'success');
+      } catch (error) {
+        let message = 'Nao foi possivel enviar os anexos: ' + error.message;
+        if (uploaded.length) {
+          try {
+            await Services.AttachmentService.remove(uploaded.map(item => item.path));
+          } catch (cleanupError) {
+            message += ' A limpeza dos arquivos parciais tambem falhou: ' + cleanupError.message;
+          }
+        }
+        Services.NotificationService.toast(message, 'error');
+      } finally {
+        delete state.attachmentUploads[recordId];
+        renderApp();
+      }
+    }
+
+    async function downloadRecordAttachment(button) {
+      try {
+        const blob = await Services.AttachmentService.download(button.dataset.path);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = button.dataset.name || 'anexo';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch (error) {
+        Services.NotificationService.toast('Nao foi possivel baixar o anexo: ' + error.message, 'error');
       }
     }
 
@@ -779,7 +901,7 @@
                   <input id="desp-desc" required placeholder="Ex.: 2 sacos ração postura" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm" />
                 </div>
                 <div class="sm:col-span-3">
-                  <p class="text-xs text-slate-500 dark:text-slate-400">Anexos de comprovantes ainda não são aceitos porque o armazenamento seguro não está configurado.</p>
+                  <p class="text-xs text-slate-500 dark:text-slate-400">Salve a despesa e adicione o comprovante no histórico do lançamento.</p>
                 </div>
                 <div class="sm:col-span-3">
                   <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm cursor-pointer">Registrar Despesa</button>
@@ -824,16 +946,25 @@
             <h3 class="font-bold text-sm mb-3">Últimos Lançamentos</h3>
             <div class="divide-y divide-slate-100 dark:divide-slate-800">
               ${state.registros.map(r => `
-                <div class="py-3 flex items-center justify-between gap-3">
-                  <div>
+                <div class="py-3 flex items-start justify-between gap-3">
+                  <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-2">
                       <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${r.tipo==='venda' ? 'bg-emerald-500/15 text-emerald-500' : r.tipo==='despesa' ? 'bg-red-500/15 text-red-500' : 'bg-sky-500/15 text-sky-400'}">${escapeHtml(r.tipo)}</span>
                       <span class="text-[11px] text-slate-400">${escapeHtml(r.data)}</span>
                     </div>
                     <p class="text-xs sm:text-sm font-bold mt-1">${escapeHtml(r.titulo)}</p>
                     <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(r.detalhe)}</p>
+                    ${getRecordAttachments(r).length ? `<div class="mt-2 flex flex-wrap gap-2">${getRecordAttachments(r).map(attachment => `<button type="button" data-path="${escapeHtml(attachment.path)}" data-name="${escapeHtml(attachment.name || 'anexo')}" onclick="downloadRecordAttachment(this)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-agro-700 dark:text-agro-300 hover:bg-agro-500/10">${escapeHtml(attachment.name || 'Baixar anexo')}</button>`).join('')}</div>` : ''}
+                    <div class="mt-2 flex flex-wrap items-center gap-2">
+                      <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-night-700 text-[11px] font-semibold cursor-pointer hover:bg-agro-500/10 ${state.attachmentUploads[r.id] ? 'opacity-60 pointer-events-none' : ''}">
+                        <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+                        <span>${state.attachmentUploads[r.id] ? 'Enviando...' : 'Adicionar anexo'}</span>
+                        <input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf" multiple ${state.attachmentUploads[r.id] ? 'disabled' : ''} onchange="uploadRecordAttachments('${r.id}', this.files)" />
+                      </label>
+                      <span class="text-[10px] text-slate-400">PDF ou imagem, até 10 MB por arquivo</span>
+                    </div>
                   </div>
-                  <div class="flex items-center gap-3 shrink-0">
+                  <div class="flex items-center gap-2 shrink-0">
                     ${r.valor !== null ? `<span class="text-sm font-extrabold ${r.valor >= 0 ? 'text-emerald-500' : 'text-red-500'}">${r.valor >= 0 ? '+' : ''}${formatBRL(r.valor)}</span>` : ''}
                     <button onclick="editRegistro('${r.id}')" title="Editar lancamento" class="p-1.5 rounded-lg text-slate-400 hover:text-agro-500 hover:bg-agro-500/10 cursor-pointer"><i data-lucide="pencil" class="w-4 h-4"></i></button>
                     <button onclick="deleteRegistro('${r.id}')" title="Remover lancamento" class="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 cursor-pointer">
@@ -1131,7 +1262,8 @@
             </form>
             <section class="bg-white dark:bg-night-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-3">
               <h3 class="font-bold text-sm">Integracoes e exportacao</h3>
-              <p class="text-sm text-slate-600 dark:text-slate-300">Sensores, ESP32, reles, alertas externos, anexos e pagamentos nao estao conectados. Nenhum controle de hardware esta disponivel.</p>
+              <p class="text-sm text-slate-600 dark:text-slate-300">Sensores e reles ainda nao estao conectados; nenhum controle de hardware esta disponivel. Anexos usam armazenamento privado no Supabase.</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Para habilitar anexos, execute <code>supabase/storage.sql</code> no SQL Editor do projeto Supabase. Depois, envie comprovantes ou imagens pelos lancamentos.</p>
               <p class="text-xs text-slate-500 dark:text-slate-400">Os arquivos exportados abaixo contem apenas os registros atualmente salvos nesta conta.</p>
               <div class="flex flex-wrap gap-2 pt-2"><button onclick="exportAllJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold">Exportar dados JSON</button><button onclick="exportAllCSV()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-night-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-bold">Exportar lancamentos CSV</button></div>
             </section>
