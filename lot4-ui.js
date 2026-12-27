@@ -78,14 +78,10 @@
     const attachmentMergeNew = "const previousAttachments=Array.isArray(record.anexos)?record.anexos:(String(record.attachmentUrl||'').startsWith('https://res.cloudinary.com/')?[{url:record.attachmentUrl,name:'Comprovante'}]:[]);const updated={...record,anexos:[...previousAttachments,...uploads],attachmentUrl:uploads[uploads.length-1].url,updatedAt:new Date().toISOString()};";
     if (!source.includes(attachmentMergeOld)) throw new Error('Persistência de anexos do registro não localizada.');
     source = source.replace(attachmentMergeOld, attachmentMergeNew);
-    const attachmentLabelOld = "${esc(a.name||'Abrir comprovante')} ↗</button>`).join('') }";
-    const attachmentLabelNew = "${esc(a.name||'Abrir comprovante')}${a.type||a.format?` · ${esc(a.type||a.format)}`:''} ↗</button>`).join('') }";
-    if (!source.includes(attachmentLabelOld)) {
-      const labelOld = "${esc(a.name||'Abrir comprovante')} ↗</button>`).join('')}";
-      const labelNew = "${esc(a.name||'Abrir comprovante')}${a.type||a.format?` · ${esc(a.type||a.format)}`:''} ↗</button>`).join('')}";
-      if (!source.includes(labelOld)) throw new Error('Botão de abertura de anexo não localizado.');
-      source = source.replace(labelOld, labelNew);
-    } else { source = source.replace(attachmentLabelOld, attachmentLabelNew); }
+    const attachmentLabelOld = "${esc(a.name||'Abrir comprovante')} ↗</button>`).join('')}";
+    const attachmentLabelNew = "${esc(a.name||'Abrir comprovante')}${a.type||a.format?` · ${esc(a.type||a.format)}`:''} ↗</button>`).join('')}";
+    if (!source.includes(attachmentLabelOld)) throw new Error('Botão de abertura de anexo não localizado.');
+    source = source.replace(attachmentLabelOld, attachmentLabelNew);
     const deleteRecordOld = "  async function deleteRecord(id){\n    const record=state.registros.find(r=>r.id===id);if(!record)return;\n    if(!window.confirm('Excluir este lançamento? Os arquivos do Cloudinary não são apagados automaticamente.'))return;\n    try{await Services.DataService.remove('records',id);state.registros=state.registros.filter(r=>r.id!==id);notify('Lançamento excluído.','success');GM.renderApp();}\n    catch(e){notify('Falha ao excluir: '+e.message,'error');}\n  }";
     const deleteRecordNew = "  async function deleteRecord(id){\n    const record=state.registros.find(r=>r.id===id);if(!record)return;\n    if(!window.confirm('Excluir este lançamento? Os arquivos do Cloudinary não são apagados automaticamente.'))return;\n    const legacyPaths=(Array.isArray(record.anexos)?record.anexos:[]).filter(a=>a&&typeof a.path==='string'&&a.path.indexOf(String(state.farmId)+'/')===0).map(a=>a.path);\n    try{\n      await Services.DataService.remove('records',id);\n      state.registros=state.registros.filter(r=>r.id!==id);\n      let cleanupError=null;\n      if(legacyPaths.length){try{await Services.AttachmentService.remove(legacyPaths);}catch(error){cleanupError=error;}}\n      notify(cleanupError?'Lançamento excluído, mas os anexos legados do Supabase não foram removidos: '+cleanupError.message:'Lançamento excluído. Anexos do Cloudinary permanecem armazenados.',cleanupError?'warning':'success');\n      GM.renderApp();\n    }catch(e){notify('Falha ao excluir: '+e.message,'error');}\n  }";
     if (!source.includes(deleteRecordOld)) throw new Error('Rotina de exclusão de lançamento não localizada.');
