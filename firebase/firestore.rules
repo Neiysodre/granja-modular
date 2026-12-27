@@ -220,7 +220,8 @@ service cloud.firestore {
       }
       match /closed_flocks/{flockId} {
         allow read: if isAdmin() || isFarmMember(farmId);
-        allow create, update, delete: if isAdmin() || isFarmOwner(farmId);
+        allow create, update: if canManageFlockData(farmId);
+        allow delete: if isAdmin() || isFarmOwner(farmId);
       }
       match /limits/{limitId} {
         allow read: if isAdmin() || isFarmMember(farmId);
@@ -266,7 +267,9 @@ service cloud.firestore {
       }
       match /relays/{relayId} {
         allow read: if isAdmin() || isFarmMember(farmId) || isFarmDevice(farmId);
-        allow create, delete: if isAdmin() || isFarmOwner(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn() && isFarmMember(farmId) && canControlRelays(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
         allow update: if isAdmin()
           || (isSignedIn()
             && isFarmMember(farmId)
@@ -311,10 +314,10 @@ service cloud.firestore {
         ]);
       allow list: if false;
       allow create: if isSignedIn()
-        && isFarmOwner(request.resource.data.farmId)
+        && canManageFlockData(request.resource.data.farmId)
         && validPublicTraceDocument(traceCode);
       allow update: if isSignedIn()
-        && isFarmOwner(resource.data.farmId)
+        && canManageFlockData(resource.data.farmId)
         && request.resource.data.farmId == resource.data.farmId
         && validPublicTraceDocument(traceCode);
       allow delete: if isAdmin() || isFarmOwner(resource.data.farmId);
