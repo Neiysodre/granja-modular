@@ -638,7 +638,7 @@
         const farmId = context.farmId, member = context.member || {};
         const [settings, flocks, records, devices] = await Promise.all([
           GranjaCloud.SettingsBridge.get(farmId), GranjaCloud.FlocksBridge.list(farmId),
-          GranjaCloud.RecordsBridge.list(farmId, member.canViewFinancials === true, context.isAdmin === true),
+          GranjaCloud.RecordsBridge.list(farmId, member.role === 'owner' || member.canViewFinancials === true, context.isAdmin === true),
           GranjaCloud.SensorBridge.listFarmDevices(farmId).catch(() => [])
         ]);
         state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true;
