@@ -42,3 +42,23 @@ A primeira fase usa o ESP32 físico para enviar um pacote HTTPS por minuto. Os v
 O dashboard usa lançamentos/lotes salvos e consulta o clima pela API pública Open-Meteo quando uma cidade está configurada. O resumo financeiro é a diferença de vendas e despesas registradas, não lucro contábil. Alertas externos, relés, calendário sanitário, comparação de ração, rastreabilidade/certificação, pagamentos Pix e PWA/offline ainda não estão conectados a serviços/dados reais.
 
 O conteúdo é hospedado no GitHub Pages. A autenticação e os dados estão no Supabase; o bucket de anexos foi configurado no projeto conectado, mas o teste autenticado de ponta a ponta ainda não foi confirmado. A telemetria ESP32 tem firmware de teste e endpoint preparados, mas exige aplicar `supabase/telemetry.sql`, publicar a Edge Function e configurar segredos antes de receber pacotes. Alertas externos, relés, Pix e PWA/offline continuam sem provedores/configuração ativos.
+
+## Migração de infraestrutura para Firebase e Cloudflare
+
+A migração está sendo feita por etapas. Os arquivos em `firebase/`, `firebase-config.example.js` e `worker/` são a nova base técnica; eles **não significam que o frontend atual já foi migrado**. Até a conclusão e validação das próximas etapas, a interface existente continua utilizando a configuração Supabase documentada acima. A pasta `supabase/` e o arquivo `supabase-config.js` são preservados como histórico e referência.
+
+### Configuração Web do Firebase e segredos
+
+O arquivo `firebase-config.example.js` contém somente valores de exemplo. Quando a integração do frontend for ativada, copie-o para `firebase-config.js` e preencha os campos públicos fornecidos pelo Firebase Web App. Esse arquivo **não é ignorado pelo Git**, intencionalmente: `apiKey`, `authDomain`, `projectId`, `messagingSenderId` e `appId` identificam o projeto Web e podem ser entregues ao navegador. Eles não substituem as regras de segurança do Firestore.
+
+Nunca coloque no frontend, neste repositório público ou em arquivos versionados: chaves privadas de Service Account, senhas, tokens de acesso, segredos de APIs, webhooks ou credenciais de Wi-Fi. A chave privada da Service Account, o segredo Cloudinary, o tópico privado de notificações e as credenciais de mensageria devem ficar exclusivamente nos **Secrets criptografados do Cloudflare Worker**. Não publique arquivos JSON de Service Account.
+
+### Arquivos Firebase e Worker
+
+- `firebase/firestore.rules`: regras de autorização do Firestore; precisam ser publicadas no projeto Firebase antes de usar a nova ponte.
+- `firebase/firestore.indexes.json`: índices necessários para consultas de histórico, registros e membros.
+- `worker/wrangler.toml` e `worker/src/index.js`: API Cloudflare Worker, com validação de Firebase ID Token, assinatura de upload Cloudinary, envio de alertas e monitoramento periódico de dispositivos.
+- `firebase-config.example.js`: modelo da configuração pública do SDK Web. Não é um arquivo de credenciais privadas.
+
+O Worker e as regras ainda exigem configuração/deploy nos respectivos consoles. Não considere a persistência Firebase, os uploads ou os alertas operacionais até concluir essas etapas e testar as permissões com contas de usuário e dispositivo.
+
