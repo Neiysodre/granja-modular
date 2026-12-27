@@ -68,7 +68,7 @@ MiVOKvFlRNACzqrOSbTqn3yDsEB750Orp2yjj32JgfpMpf/VjsPOS+C12LOORc92
 wO1AK/1TD7Cn1TsNsYqiA94xrcx36m97PtbfkSIS5r762DL8EGMUUXLeXdYWk70p
 aDPvOmbsB4om3xPXV2V4J95eSRQAogB/mqghtqmxlbCluQ0WEdrHbEg8QOB+DVrN
 VjzRlwW5y0vtOUucxD/SVRNuJLDWcfr0wbrM7Rv1/oFB2ACYPTrIrnqYNxgFlQID
-AQABo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4E
+AQABo0IwQDAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4E
 FgQU5K8rJnEaK0gnhS9SZizv8IkTcT4wDQYJKoZIhvcNAQEMBQADggIBAJ+qQibb
 C5u+/x6Wki4+omVKapi6Ist9wTrYggoGxval3sBOh2Z5ofmmWJyq+bXmYOfg6LEe
 QkEzCzc9zolwFcq1JKjPa7XSQCGYzyI0zzvFIoTgxQ6KfF2I5DUkzps+GlQebtuy
@@ -76,7 +76,7 @@ h6f88/qBVRRiClmpIgUxPoLW7ttXNLwzldMXG+gnoot7TiYaelpkttGsN/H9oPM4
 7HLwEXWdyzRSjeZ2axfG34arJ45JK3VmgRAhpuo+9K4l/3wV3s6MJT/KYnAK9y8J
 ZgfIPxz88NtFMN9iiMG1D53Dn0reWVlHxYciNuaCp+0KueIHoI17eko8cdLiA6Ef
 MgfdG+RCzgwARWGAtQsgWSl4vflVy2PFPEz0tv/bal8xa5meLMFrUKTX5hgUvYU/
-Z6tGn6D/Qqc6f1zLXbBwHSs09dRZ2CQzreExZBfMzQsNhFRAbd03OIozUhfJFfbdT
+Z6tGn6D/Qqc6f1zLXbBwHSs09dR2CQzreExZBfMzQsNhFRAbd03OIozUhfJFfbdT
 6u9AWpQKXCBfTkBdYiJ23//OYb2MI3jSNwLgjt7RETeJ9r/tSQdirpLsQBqvFAnZ
 0E6yove+7u7Y/9waLd64NnHi/Hm3lCXRSHNboTXns5lndcEZOitHTtNCjv0xyBZm
 2tIMPNuzjsmhDYAPexZ3FL//2wmUspO8IFgV6dtxQ/PeEMMA3KgqlbbC1j+Qa3bb
@@ -128,7 +128,10 @@ bool authReady = false;
 bool deviceConfigLoaded = false;
 bool deviceActive = false;
 bool clockReady = false;
-bool firstTelemetryPending = true;
+bool configAttempted = false;
+bool wifiAttempted = false;
+bool ntpRequested = false;
+bool hasAttemptedTelemetry = false;
 
 unsigned long tokenIssuedAtMs = 0;
 unsigned long lastConfigRefreshMs = 0;
@@ -330,7 +333,8 @@ int firestoreRequest(
 bool connectWiFi() {
   if (WiFi.status() == WL_CONNECTED) return true;
   const unsigned long now = millis();
-  if (now - lastWifiAttemptMs < WIFI_RETRY_MS) return false;
+  if (wifiAttempted && now - lastWifiAttemptMs < WIFI_RETRY_MS) return false;
+  wifiAttempted = true;
   lastWifiAttemptMs = now;
 
   Serial.printf("[Wi-Fi] Conectando a %s\n", WIFI_SSID);
@@ -347,7 +351,8 @@ bool synchronizeClock() {
     return true;
   }
 
-  if (millis() - lastNtpAttemptMs < NTP_RETRY_MS) return false;
+  if (ntpRequested && millis() - lastNtpAttemptMs < NTP_RETRY_MS) return false;
+  ntpRequested = true;
   lastNtpAttemptMs = millis();
   Serial.println("[NTP] Sincronizando horário UTC...");
   configTime(0, 0, "pool.ntp.org", "time.google.com");
@@ -382,6 +387,8 @@ bool firestoreBool(JsonVariantConst fields, const char* key, bool fallback = fal
 }
 
 bool refreshDeviceConfiguration() {
+  configAttempted = true;
+  lastConfigRefreshMs = millis();
   if (!ensureAuthentication(false)) return false;
 
   String response;
@@ -636,7 +643,8 @@ bool sendTelemetryCommit(bool includeHistory) {
   MetricSample samples[MAX_ENABLED_METRICS];
   size_t sampleCount = 0;
   bool acOk = deviceMode == "test";
-  double batteryPct = deviceMode == "test" ? 100.0 : 0.0;
+  // -1 significa "não medido/não conectado"; 0 é uma bateria realmente vazia.
+  double batteryPct = deviceMode == "test" ? 100.0 : -1.0;
 
   for (size_t i = 0; i < enabledMetricCount; ++i) {
     MetricSample sample;
@@ -646,10 +654,9 @@ bool sendTelemetryCommit(bool includeHistory) {
     samples[sampleCount++] = sample;
   }
 
-  if (deviceMode == "sensor") {
-    // Valores 0/false no heartbeat são marcadores conservadores até os sensores
-    // de bateria/AC estarem ligados às funções readBatteryPercentage/readAcOkSensor.
-    if (!isfinite(readBatteryPercentage())) batteryPct = 0.0;
+  if (deviceMode == "sensor" && !isfinite(readBatteryPercentage())) {
+    // -1 sinaliza dado não disponível; não confundir com bateria descarregada.
+    batteryPct = -1.0;
   }
 
   JsonDocument request;
@@ -675,7 +682,7 @@ bool sendTelemetryCommit(bool includeHistory) {
     return false;
   }
 
-  if (includeHistory) {
+  if (includeHistory && sampleCount > 0) {
     lastHistoryBucket = historyBucket;
     preferences.putLong("historyBucket", lastHistoryBucket);
   }
@@ -723,10 +730,10 @@ void loop() {
 
   if (!clockReady) synchronizeClock();
 
-  if (!deviceConfigLoaded
-      || millis() - lastConfigRefreshMs >= CONFIG_REFRESH_MS) {
-    refreshDeviceConfiguration();
-  }
+  const bool configRetryDue = !configAttempted
+    || (!deviceConfigLoaded && millis() - lastConfigRefreshMs >= 30000UL)
+    || (deviceConfigLoaded && millis() - lastConfigRefreshMs >= CONFIG_REFRESH_MS);
+  if (configRetryDue) refreshDeviceConfiguration();
 
   if (!deviceConfigLoaded || !deviceActive) {
     delay(250);
@@ -739,12 +746,14 @@ void loop() {
   }
 
   const unsigned long interval = telemetryIntervalMs();
-  if (firstTelemetryPending || millis() - lastTelemetryAtMs >= interval) {
+  if (!hasAttemptedTelemetry || millis() - lastTelemetryAtMs >= interval) {
     lastTelemetryAtMs = millis();
+    hasAttemptedTelemetry = true;
     const long currentBucket = static_cast<long>(time(nullptr) / HISTORY_INTERVAL_SEC);
     const bool historyDue = currentBucket > 0 && currentBucket != lastHistoryBucket;
-    const bool success = sendTelemetryCommit(historyDue);
-    firstTelemetryPending = !success;
+    if (!sendTelemetryCommit(historyDue)) {
+      Serial.println("[TELEMETRIA] Próxima tentativa ocorrerá no próximo ciclo agendado.");
+    }
   }
 
   delay(100);
