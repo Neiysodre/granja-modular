@@ -630,6 +630,8 @@ const FlocksBridge = {
         updatedAt: serverTimestamp(),
         updatedBy: requireCurrentUser().uid
       }, { merge: true });
+    } else {
+      batch.delete(financeRef);
     }
     batch.delete(sourceRef);
     await batch.commit();
