@@ -9,7 +9,7 @@ window.GRANJA_CLOUD_CONFIG = {
     messagingSenderId: "186608737672",
     appId: "1:186608737672:web:a01376811c51277835ee3d"
   },
-  workerUrl: "https://granja-modular-api.SEU_SUBDOMINIO.workers.dev",
+  workerUrl: "https://granja-modular-api.neidejesussodrefilho.workers.dev",
   relayTransport: "firestore",
   emqx: {
     wssUrl: "",
