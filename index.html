@@ -218,6 +218,7 @@
         allowedMetrics: [],
         devices: [],
         selectedDeviceUid: null,
+        selectedMetricKey: null,
         dataLoading: false,
         dataError: '',
         authError: '',
@@ -654,6 +655,9 @@
             : []);
         state.devices = devices;
         state.selectedDeviceUid = devices.some(device => device.id === state.selectedDeviceUid) ? state.selectedDeviceUid : (devices[0]?.id || null);
+        if (!state.allowedMetrics.includes(state.selectedMetricKey)) {
+          state.selectedMetricKey = state.allowedMetrics[0] || null;
+        }
         const general = settings.general || {};
         state.config = { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' };
         state.profile = ['poedeiras', 'corte'].includes(general.perfil) ? general.perfil : null;
@@ -692,7 +696,10 @@
         if (!cloudReady() || !state.farmId || !state.allowedMetrics.length) return;
         state.telemetry.historyLoading = true;
         try {
-          const history = await GranjaCloud.SensorBridge.fetchHistory(state.farmId, state.allowedMetrics, state.isAdmin, 288);
+          // Reserva até 288 amostras por métrica/dispositivo para manter a janela de 24h
+          // mesmo quando há mais de um ESP32 publicando na mesma granja.
+          const historyLimit = Math.min(1000, 288 * Math.max(1, state.devices.length));
+          const history = await GranjaCloud.SensorBridge.fetchHistory(state.farmId, state.allowedMetrics, state.isAdmin, historyLimit);
           if (!state.farmId) return;
           const cutoff = Date.now() - 86400000;
           state.telemetry.history = history.filter(item => timestampMillis(item.createdAt) >= cutoff);
@@ -718,7 +725,7 @@
       if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
       state.lotes = []; state.registros = []; state.devices = [];
       state.member = null; state.isAdmin = false; state.allowedMetrics = [];
-      state.selectedDeviceUid = null; state.farmId = null; state.route = 'dashboard';
+      state.selectedDeviceUid = null; state.selectedMetricKey = null; state.farmId = null; state.route = 'dashboard';
       state.profile = null; state.config = { granjaNome: '', cidade: '' };
       state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
     }
@@ -1283,6 +1290,127 @@
     function getSelectedDevice() {
       return state.devices.find(device => device.id === state.selectedDeviceUid) || null;
     }
+
+    function selectHistoryMetric(metricKey) {
+      if (!state.allowedMetrics.includes(metricKey)) return;
+      state.selectedMetricKey = metricKey;
+      renderApp();
+    }
+
+    function getSelectedMetricHistory() {
+      const metricKey = state.selectedMetricKey;
+      const deviceUid = String(state.selectedDeviceUid || '');
+      if (!metricKey || !deviceUid) return [];
+      return state.telemetry.history
+        .filter(item => item.metricKey === metricKey
+          && String(item.deviceUid || '') === deviceUid
+          && isValidMetricValue(metricKey, item.value))
+        .sort((a, b) => timestampMillis(a.createdAt) - timestampMillis(b.createdAt));
+    }
+
+    function renderMetricHistoryPanel() {
+      const metricKey = state.selectedMetricKey;
+      const history = getSelectedMetricHistory();
+      const labelMap = {
+        temperature_c: 'Temperatura do galpão',
+        humidity_pct: 'Umidade do galpão',
+        pressure_hpa: 'Pressão atmosférica',
+        water_level_pct: 'Nível da água',
+        battery_pct: 'Bateria',
+        ac_ok: 'Alimentação AC',
+        temp_fundo_c: 'Temperatura do fundo',
+        temp_agua_c: 'Temperatura da água',
+        amonia_ppm: 'Amônia',
+        co2_ppm: 'CO₂',
+        umid_cama_pct: 'Umidade da cama',
+        vazao_lh: 'Vazão de água'
+      };
+      return `
+        <section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="font-bold text-sm">Histórico dos sensores · últimas 24 horas</h3>
+              <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Selecione uma métrica para analisar somente as amostras autorizadas do dispositivo selecionado.</p>
+            </div>
+            <span class="text-[10px] font-bold rounded-lg px-2 py-1 bg-slate-100 dark:bg-night-900 text-slate-700 dark:text-slate-200">${history.length} amostras</span>
+          </div>
+          ${state.allowedMetrics.length ? `
+            <div class="mt-3">
+              <label for="metric-history-select" class="block text-xs font-bold mb-1">Métrica autorizada</label>
+              <select id="metric-history-select" onchange="selectHistoryMetric(this.value)" class="w-full sm:max-w-sm px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-night-900 border border-slate-200 dark:border-slate-700 text-sm">
+                ${state.allowedMetrics.map(key => `<option value="${escapeHtml(key)}" ${key === metricKey ? 'selected' : ''}>${escapeHtml(labelMap[key] || key)}</option>`).join('')}
+              </select>
+            </div>
+            ${history.length ? `<div class="mt-4 h-56"><canvas id="metric-history-chart" aria-label="Histórico de ${escapeHtml(labelMap[metricKey] || metricKey)} nas últimas 24 horas"></canvas></div>` : `<p class="mt-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300">${state.telemetry.historyLoading ? 'Carregando amostras históricas...' : 'Ainda não existem amostras desta métrica para o dispositivo escolhido nas últimas 24 horas.'}</p>`}
+          ` : '<p class="mt-4 text-xs text-slate-600 dark:text-slate-300">Nenhuma métrica foi liberada para esta conta.</p>'}
+        </section>`;
+    }
+
+    function initMetricHistoryChart() {
+      const canvas = document.getElementById('metric-history-chart');
+      if (!canvas || typeof Chart === 'undefined') return;
+      const metricKey = state.selectedMetricKey;
+      const samples = getSelectedMetricHistory();
+      if (!samples.length) return;
+      const colors = getChartColors();
+      const isBoolean = metricKey === 'ac_ok';
+      const rows = samples.map(item => ({
+        label: new Date(timestampMillis(item.createdAt)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        value: isBoolean ? (item.value ? 1 : 0) : Number(item.value),
+        raw: item.value
+      }));
+      const chart = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: rows.map(item => item.label),
+          datasets: [{
+            label: metricKey,
+            data: rows.map(item => item.value),
+            stepped: isBoolean ? 'before' : false,
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16,185,129,.08)',
+            pointRadius: rows.length > 120 ? 0 : 2,
+            pointHoverRadius: 4,
+            borderWidth: 2,
+            fill: true,
+            tension: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { intersect: false, mode: 'nearest' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: context => isBoolean
+                  ? (context.parsed.y === 1 ? ' AC ativo' : ' Em bateria')
+                  : ' ' + formatMetricValue(metricKey, rows[context.dataIndex].raw)
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: colors.text, maxTicksLimit: 8 }, grid: { color: colors.grid } },
+            y: isBoolean ? {
+              min: 0,
+              max: 1,
+              ticks: {
+                stepSize: 1,
+                color: colors.text,
+                callback: value => Number(value) === 1 ? 'AC' : 'Bateria'
+              },
+              grid: { color: colors.grid }
+            } : {
+              ticks: { color: colors.text },
+              grid: { color: colors.grid }
+            }
+          }
+        }
+      });
+      activeCharts.push(chart);
+    }
     function getSelectedLatest(metricKey) {
       if (!state.selectedDeviceUid) return null;
       return state.telemetry.latest[String(state.selectedDeviceUid) + ':' + metricKey] || null;
@@ -1368,6 +1496,7 @@
             <p class="mt-3 text-[11px] text-slate-600 dark:text-slate-300">Último heartbeat: ${lastSeen ? escapeHtml(new Date(lastSeen).toLocaleString('pt-BR')) : 'não recebido'} · UID: ${escapeHtml(device.id)}</p>
           `}
         </section>
+        ${renderMetricHistoryPanel()}
         ${renderEnergyPanel()}`;
     }
 
@@ -1733,7 +1862,10 @@
 
         if (state.user) {
           if (state.route === 'financeiro') initFinanceiroCharts();
-          if (state.route === 'dashboard') initEnergyChart();
+          if (state.route === 'dashboard' || state.route === 'alertas') {
+            initMetricHistoryChart();
+            initEnergyChart();
+          }
         }
       } catch (err) {
         console.error('Erro ao renderizar aplicação:', err);
