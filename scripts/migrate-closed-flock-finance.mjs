@@ -295,17 +295,6 @@ async function main() {
       if (String(result).includes('barn')) barnLocksBackfilled += 1;
     }
 
-    // Publica o marcador apenas depois que arquivos e lotes ativos desta granja
-    // passaram pela migração. As regras exigem essa confirmação para qualquer
-    // escrita que atribua um galpão, evitando confiar em um lock parcial.
-    await farmDocument.ref.collection('settings').doc('lot_lifecycle_migration').set({
-      status: 'complete',
-      version: 1,
-      completedAt: FieldValue.serverTimestamp(),
-      completedBy: 'firebase-admin-lifecycle-migration',
-      activeLotsExamined: activeSnapshot.size,
-      closedArchivesExamined: archivesSnapshot.size
-    }, { merge: true });
 
   }
 
