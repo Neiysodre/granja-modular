@@ -604,7 +604,7 @@ const RecordsBridge = {
         const since = timestampToMillis(flock.cycleStartedAt);
         return !since || timestampToMillis(record.createdAt) >= since;
       });
-      return { records: currentRecords, revision, cycleId: flockCycle };
+      return { records: currentRecords, revision, cycleId: flockCycle, flockUpdatedAt: flock.updatedAt || null };
     }
     throw new Error('Os lançamentos deste lote estão sendo atualizados. Tente novamente.');
   },
@@ -825,6 +825,10 @@ const FlocksBridge = {
         throw new Error('Lote não encontrado ou já reaberto.');
       }
       const flock = sourceBefore.data();
+      if (summary.flockUpdatedAt && timestampToMillis(summary.flockUpdatedAt) !== timestampToMillis(flock.updatedAt)) {
+        throw new Error('O cadastro do lote mudou durante a confirmação. Atualize o Raio-X e tente encerrar novamente.');
+      }
+      const sourceVersion = timestampToMillis(flock.updatedAt);
       const cycleLockBefore = await getDoc(flockLockRef);
       const expectedRevision = Number(cycleLockBefore.exists() ? cycleLockBefore.data().revision || 0 : 0);
       if (summary.recordsRevision !== undefined && Number(summary.recordsRevision) !== expectedRevision) {
@@ -867,7 +871,12 @@ const FlocksBridge = {
           const barnSnapshot = barnRef ? snapshots[4] : null;
           if (!sourceSnapshot.exists()) throw new Error('O lote já foi encerrado por outra sessão.');
           const currentFlock = sourceSnapshot.data();
-          if (safeText(currentFlock.galpao || currentFlock.setor) !== safeText(flock.galpao || flock.setor)) {
+          if (summary.flockUpdatedAt && timestampToMillis(currentFlock.updatedAt) !== sourceVersion) {
+            const conflict = new Error('RETRY_FLOCK_VERSION');
+            conflict.code = 'RETRY_FLOCK_VERSION';
+            throw conflict;
+          }
+          if (safeText(currentFlock.galpao || currentFlock.setor).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR') !== safeText(flock.galpao || flock.setor).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')) {
             const conflict = new Error('RETRY_RECORD_REVISION');
             conflict.code = 'RETRY_RECORD_REVISION';
             throw conflict;
@@ -975,6 +984,9 @@ const FlocksBridge = {
         return { closed: true, cycleId, linkedRecords: currentRows.length, sanitaryTask: taskPayload ? { id: taskRef.id, ...taskPayload } : null };
       } catch (error) {
         if (error?.code === 'RETRY_RECORD_REVISION' && attempt < 3) continue;
+        if (error?.code === 'RETRY_FLOCK_VERSION') {
+          throw new Error('O cadastro do lote foi alterado durante o fechamento. Atualize os dados e tente novamente.');
+        }
         throw error;
       }
     }
@@ -1064,7 +1076,7 @@ const FlocksBridge = {
         });
       }
       taskSnapshots.forEach((taskSnapshot, index) => {
-        if (taskSnapshot.exists() && taskSnapshot.data().status === 'pendente') {
+        if (taskSnapshot.exists() && taskSnapshot.data().type === 'vazio_sanitario' && taskSnapshot.data().status === 'pendente') {
           transaction.update(refs[index + (actualBarnRef ? 1 : 0)], {
             status: 'cancelado',
             cancelledAt: serverTimestamp(),
@@ -1109,7 +1121,8 @@ const FlocksBridge = {
       // Não atribui ao ciclo atual um resumo financeiro salvo antes da reabertura.
       const cycleStartedAt = timestampToMillis(flock.cycleStartedAt || flock.reopenedAt);
       const financeUpdatedAt = timestampToMillis(finance.updatedAt);
-      const hasCurrentCycleFinance = !cycleStartedAt || financeUpdatedAt > cycleStartedAt;
+      const financeCycleMatches = finance.cycleId !== undefined && Number(finance.cycleId) === Number(flock.cycleId || 1);
+      const hasCurrentCycleFinance = financeCycleMatches || (!cycleStartedAt || (!finance.cycleId && financeUpdatedAt > cycleStartedAt));
       return { ...flock, ...(hasCurrentCycleFinance ? finance : {}) };
     });
   }
