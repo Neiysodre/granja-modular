@@ -925,7 +925,7 @@ const FlocksBridge = {
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: flockRef.id, cycleId: 1, status: 'active',
-        revision: Number(flockLock.revision || 0),
+        revision: flockLockSnapshot.exists() ? Number(flockLock.revision || 0) + 1 : 0,
         lastRecordId: safeText(flockLock.lastRecordId || '__initial__'),
         lastOperation: flockLock.lastOperation || 'create',
         updatedAt: serverTimestamp(), updatedBy: user.uid
