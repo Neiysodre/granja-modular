@@ -329,6 +329,9 @@ service cloud.firestore {
         )
         && memberFlockLockHasMatchingRecord(farmId);
     }
+    function publicRecordPayload(data) {
+      return !data.keys().hasAny(['recordLock', 'lockType']);
+    }
     function recordRevisionWasAdvanced(farmId, recordId, data, operation) {
       return !hasLinkedFlock(data)
         || (!exists(flockPath(farmId, linkedFlockId(data))))
@@ -615,9 +618,11 @@ service cloud.firestore {
             && (!exists(recordPath(farmId, recordId)) || resource.data.tipo == 'manejo'));
         allow list: if canReadRecord(farmId);
         allow create: if canCreateRecord(farmId)
+          && publicRecordPayload(request.resource.data)
           && canCreateLinkedRecord(farmId, request.resource.data)
           && recordRevisionWasAdvanced(farmId, recordId, request.resource.data, 'create');
         allow update: if canUpdateRecord(farmId)
+          && publicRecordPayload(request.resource.data)
           && canModifyLinkedRecord(farmId, request.resource.data)
           && recordRevisionWasAdvanced(farmId, recordId, request.resource.data, 'update');
         allow delete: if (canViewFinancials(farmId)
