@@ -714,17 +714,19 @@ const FlocksBridge = {
     delete source.idempotencyKey;
     const barnRef = barnRecordLockRef(safeFarmId, source.galpao || source.setor);
     const flockLockRef = flockRecordLockRef(safeFarmId, flockRef.id);
-    await runTransaction(db, async (transaction) => {
+    return runTransaction(db, async (transaction) => {
       const reads = [transaction.get(flockRef)];
       if (barnRef) reads.push(transaction.get(barnRef));
       reads.push(transaction.get(flockLockRef));
       const snapshots = await Promise.all(reads);
       const existing = snapshots[0];
-      if (operationId && existing.exists()) return;
+      if (operationId && existing.exists()) return snapshotObject(existing);
       const barnSnapshot = barnRef ? snapshots[1] : null;
       const flockLockSnapshot = snapshots[barnRef ? 2 : 1];
       if (barnSnapshot?.exists() && isVacancyActive(barnSnapshot.data())) {
-        throw new Error('Este galpão ainda está em vazio sanitário até ' + new Date(barnSnapshot.data().blockedUntil.toDate ? barnSnapshot.data().blockedUntil.toDate() : barnSnapshot.data().blockedUntil).toLocaleDateString('pt-BR') + '.');
+        const blocked = barnSnapshot.data().blockedUntil;
+        const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
+        throw new Error('Este galpão ainda está em vazio sanitário até ' + blockedDate.toLocaleDateString('pt-BR') + '.');
       }
       const flock = {
         ...source,
@@ -753,8 +755,8 @@ const FlocksBridge = {
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
+      return { id: flockRef.id, ...source, status: source.status || 'ativo', cycleId: 1 };
     });
-    return { id: flockRef.id, ...source, status: source.status || 'ativo', cycleId: 1 };
   },
 
   async update(farmId, flockId, data) {
