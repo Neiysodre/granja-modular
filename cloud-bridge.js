@@ -1412,10 +1412,45 @@ const FlocksBridge = {
 
   async removeClosed(farmId, flockId) {
     assertCloudReady();
-    const batch = writeBatch(db);
-    batch.delete(farmDoc(farmId, 'closed_flocks', safeText(flockId)));
-    batch.delete(farmDoc(farmId, 'closed_flock_finance', safeText(flockId)));
-    await batch.commit();
+    const safeFarmId = assertFarmId(farmId);
+    const id = safeText(flockId);
+    if (!id) throw new Error('Identificador do lote inválido.');
+    const user = requireCurrentUser();
+    const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
+    const activeRef = farmDoc(safeFarmId, 'flocks', id);
+    const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
+    const markerRef = lifecycleLockRef(safeFarmId, 'archive_' + id);
+
+    await runTransaction(db, async (transaction) => {
+      const [closedSnapshot, activeSnapshot, markerSnapshot] = await Promise.all([
+        transaction.get(closedRef), transaction.get(activeRef), transaction.get(markerRef)
+      ]);
+      if (!closedSnapshot.exists()) throw new Error('Arquivo do lote não encontrado.');
+      if (closedSnapshot.data().status !== 'closed') {
+        throw new Error('Somente um ciclo encerrado pode ser excluído.');
+      }
+      if (activeSnapshot.exists()) {
+        throw new Error('O lote foi reaberto ou possui um ciclo ativo; o histórico não será excluído.');
+      }
+      const archive = closedSnapshot.data();
+      const existingMarker = markerSnapshot.exists() ? markerSnapshot.data() : {};
+      if (existingMarker.expectedUpdatedAt
+          && timestampToMillis(existingMarker.expectedUpdatedAt) === timestampToMillis(archive.updatedAt)) {
+        throw new Error('Esta versão do arquivo já foi excluída.');
+      }
+      // Marker tombstone + delete dentro da mesma transação. Reopen/close concorrentes
+      // alteram o arquivo lido e forçam retry/recusa em vez de apagar uma versão nova.
+      transaction.set(markerRef, {
+        action: 'delete_closed_archive',
+        flockId: id,
+        expectedUpdatedAt: archive.updatedAt,
+        status: 'complete',
+        deletedBy: user.uid,
+        deletedAt: serverTimestamp()
+      });
+      transaction.delete(closedRef);
+      transaction.delete(financeRef);
+    });
     return true;
   },
 
