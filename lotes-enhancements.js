@@ -33,30 +33,58 @@ function install(){
  const sumKeys=(rows,keys)=>rows.reduce((s,r)=>s+keys.reduce((a,k)=>a+Math.max(0,n(r[k])??0),0),0);
  const ui=st.loteUI||(st.loteUI={tab:'ativos',query:'',profile:st.profile||'todos',editId:null,modalId:null});
  let loteCharts=[];
- let activeSubmitOperation=null,activeSubmitFlockId=null;
+ let activeSubmitOperation=null,activeSubmitFlockId=null,activeSubmitProfile=null,previousFarmProfile=null;
+ const clearSubmitContext=()=>{
+  if(activeSubmitProfile!==null)st.profile=previousFarmProfile;
+  activeSubmitOperation=null;activeSubmitFlockId=null;activeSubmitProfile=null;previousFarmProfile=null;
+ };
  const rawDataInsert=S.DataService.insert.bind(S.DataService);
  S.DataService.insert=async function(table,data){
   let enriched=data;
   if(table==='records'){
    enriched=Object.assign({},data||{});
    if(activeSubmitOperation&&!enriched.idempotencyKey)enriched.idempotencyKey=activeSubmitOperation;
-   if(activeSubmitFlockId&&!recId(enriched))enriched.flockId=activeSubmitFlockId;
+   if(activeSubmitFlockId&&!recId(enriched)){
+    enriched.flockId=activeSubmitFlockId;
+    const f=getLot(activeSubmitFlockId),lotProfile=f?profile(f):activeSubmitProfile;
+    if(lotProfile&&enriched.tipo==='manejo'){
+     const quantity=lotProfile==='poedeiras'?(n(enriched.ovosColetados)??n(enriched.pesoMedioKg)):(n(enriched.pesoMedioKg)??n(enriched.ovosColetados));
+     enriched.cycleId=f?.cycleId||1;
+     if(lotProfile==='poedeiras'){
+      enriched.ovosColetados=quantity;
+      enriched.pesoMedioKg=null;
+      if(quantity!==null)enriched.titulo='Coleta diária - '+fmt(quantity,0)+' ovos coletados';
+     }else{
+      enriched.ovosColetados=null;
+      enriched.pesoMedioKg=quantity;
+      if(quantity!==null)enriched.titulo='Pesagem amostral - '+fmt(quantity,2)+' kg médio';
+     }
+    }
+   }
   }
-  return rawDataInsert(table,enriched);
+  const promise=rawDataInsert(table,enriched);
+  if(table==='records'&&activeSubmitOperation)clearSubmitContext();
+  return promise;
  };
  document.addEventListener('submit',event=>{
   const form=event.target;
   if(!form||form.tagName!=='FORM')return;
-  const key=operationId(form);
   const lotSelect=form.querySelector('select[data-gm-lot-select="true"]');
-  activeSubmitOperation=key;
+  activeSubmitOperation=operationId(form);
   activeSubmitFlockId=lotSelect&&lotSelect.value?String(lotSelect.value):null;
+  if(activeSubmitFlockId){
+   const f=getLot(activeSubmitFlockId);
+   activeSubmitProfile=f?profile(f):(st.lotePrefillProfile||null);
+   previousFarmProfile=st.profile;
+   if(activeSubmitProfile)st.profile=activeSubmitProfile;
+  }
   if(lotSelect){st.lotePrefillId=null;st.lotePrefillProfile=null;}
-  queueMicrotask(()=>{
-   if(activeSubmitOperation===key)activeSubmitOperation=null;
-   activeSubmitFlockId=null;
-  });
  },true);
+ document.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!form||form.tagName!=='FORM')return;
+  queueMicrotask(()=>{if(activeSubmitOperation)clearSubmitContext();});
+ },false);
  const busyForms=new WeakSet();
  const operationId=form=>{if(!form.dataset.gmOperationId){const seed=globalThis.crypto?.randomUUID?.()||('gm'+Date.now().toString(36)+Math.random().toString(36).slice(2));form.dataset.gmOperationId=String(seed).replace(/[^A-Za-z0-9_-]/g,'').slice(0,80);}return form.dataset.gmOperationId;};
  const guardForm=fn=>async function(...args){const form=args.find(x=>x&&x.elements&&typeof x.querySelectorAll==='function');if(!form)return fn.apply(this,args);if(busyForms.has(form))return;busyForms.add(form);const buttons=[...form.querySelectorAll('button[type="submit"],button:not([type])')];buttons.forEach(button=>{button.disabled=true;});try{return await fn.apply(this,args);}finally{busyForms.delete(form);buttons.forEach(button=>{button.disabled=false;});}};
