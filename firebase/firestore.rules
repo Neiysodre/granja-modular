@@ -117,8 +117,8 @@ service cloud.firestore {
     }
     function flockIsOpen(farmId, flockId) {
       return exists(flockPath(farmId, flockId))
-        && !get(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado']
-        && !get(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting'];
+        && !(get(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado'])
+        && !(get(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting']);
     }
     function barnIsAvailable(farmId, flockId) {
       return !get(flockPath(farmId, flockId)).data.keys().hasAny(['barnLockId'])
@@ -275,7 +275,808 @@ service cloud.firestore {
       }
       match /flocks/{flockId} {
         allow read: if isAdmin() || isFarmMember(farmId);
+        // Proprietário/operador administram cadastros e galpões. Membros comuns
+        // só podem avançar o lock técnico de um lote ativo, no mesmo commit do registro.
+        allow create, update: if canManageFlockData(farmId)
+          || (flockId.matches('^__flock_lock__.+
+      match /sanitary/{itemId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
         allow create, update, delete: if canManageFlockData(farmId);
+      }
+      match /closed_flocks/{flockId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create: if canManageFlockData(farmId)
+          && request.resource.data.status == 'closed'
+          && !existsAfter(flockPath(farmId, flockId))
+          && existsAfter(flockLockPath(farmId, flockId))
+          && getAfter(flockLockPath(farmId, flockId)).data.status == 'closed';
+        allow update: if canManageFlockData(farmId)
+          && (
+            (request.resource.data.status == 'closed'
+              && !existsAfter(flockPath(farmId, flockId))
+              && existsAfter(flockLockPath(farmId, flockId))
+              && getAfter(flockLockPath(farmId, flockId)).data.status == 'closed')
+            || (request.resource.data.status == 'reaberto'
+              && existsAfter(flockPath(farmId, flockId))
+              && getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') == 'active'
+              && existsAfter(flockLockPath(farmId, flockId))
+              && getAfter(flockLockPath(farmId, flockId)).data.status == 'active')
+          );
+        allow delete: if canDeleteClosedArchive(farmId, flockId);
+      }
+
+      // Valores financeiros arquivados em documento separado e inacessível a operadores sem permissão.
+      match /closed_flock_finance/{flockId} {
+        allow read: if canViewFinancials(farmId);
+        allow create, update: if canViewFinancials(farmId)
+          && canManageFlockData(farmId)
+          && existsAfter(archivePath(farmId, flockId))
+          && getAfter(archivePath(farmId, flockId)).data.status == 'closed';
+        allow delete: if archiveDeleteMarkerExists(farmId, flockId);
+      }
+      // Marcadores versionados de lifecycle não fazem parte das telas do app.
+      match /lifecycle_locks/{lockId} {
+        allow read: if canManageFlockData(farmId);
+        allow create, update: if canManageFlockData(farmId)
+          && request.resource.data.keys().hasOnly([
+            'action', 'flockId', 'expectedUpdatedAt', 'status', 'deletedBy', 'deletedAt'
+          ])
+          && request.resource.data.flockId is string
+          && request.resource.data.deletedBy == request.auth.uid
+          && request.resource.data.status == 'complete'
+          && request.resource.data.action in ['delete_active_flock', 'delete_closed_archive'];
+        allow delete: if false;
+      }
+      match /limits/{limitId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if isAdmin() || isFarmOwner(farmId);
+      }
+
+      match /records/{recordId} {
+        allow read: if canReadRecord(farmId);
+        allow create: if canCreateRecord(farmId)
+          && canCreateLinkedRecord(farmId, request.resource.data)
+          && recordRevisionWasAdvanced(farmId, recordId, request.resource.data, 'create');
+        allow update: if canUpdateRecord(farmId)
+          && canModifyLinkedRecord(farmId, request.resource.data)
+          && recordRevisionWasAdvanced(farmId, recordId, request.resource.data, 'update');
+        allow delete: if (canViewFinancials(farmId)
+            || (isFarmMember(farmId) && resource.data.tipo == 'manejo'))
+          && canModifyLinkedRecord(farmId, resource.data)
+          && recordRevisionWasAdvanced(farmId, recordId, resource.data, 'delete');
+      }
+
+      // A métrica faz parte do caminho; cada placa tem seu documento filho.
+      // Isso permite ao Firestore provar o filtro por métrica nas Security Rules.
+      match /sensor_latest/{metricKey} {
+        allow read: if canReadMetric(farmId, metricKey);
+        allow create, update, delete: if false;
+
+        match /devices/{deviceUid} {
+          allow read: if canReadMetric(farmId, metricKey);
+          allow create, update: if deviceUid == request.auth.uid
+            && deviceCanWriteMetric(farmId, metricKey);
+          allow delete: if isAdmin();
+        }
+      }
+      match /sensor_history/{readingId} {
+        allow read: if isAdmin()
+          || (isFarmMember(farmId)
+            && resource.data.metricKey in memberData(farmId).get('allowedMetrics', [])
+            && resource.data.metricKey in farmData(farmId).get('farmAllowedMetrics', []));
+        allow create: if deviceCanWriteMetric(farmId, request.resource.data.metricKey);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+      match /telemetry/{readingId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.deviceUid == request.auth.uid);
+        allow update, delete: if false;
+      }
+      match /relays/{relayId} {
+        allow read: if isAdmin() || isFarmMember(farmId) || isFarmDevice(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn() && isFarmMember(farmId) && canControlRelays(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+        allow update: if isAdmin()
+          || (isSignedIn()
+            && isFarmMember(farmId)
+            && canControlRelays(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'desiredOn', 'mode', 'updatedAt', 'updatedBy', 'name', 'desc'
+            ]))
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'actualOn', 'lastSyncAt'
+            ]));
+      }
+    }
+
+    // Página pública de rastreabilidade: apenas campos sanitizados e sem dados financeiros/pessoais.
+    function validPublicTraceDocument(traceCode) {
+      return request.resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.code == traceCode
+        && request.resource.data.farmId is string
+        && request.resource.data.farmName is string
+        && request.resource.data.flockName is string
+        && request.resource.data.publicNotes is string
+        && request.resource.data.published == true;
+    }
+
+    match /public_trace/{traceCode} {
+      // A leitura pública é somente por ID; não permite enumerar a coleção.
+      allow get: if resource.data.published == true
+        && resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ]);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && canManageFlockData(request.resource.data.farmId)
+        && validPublicTraceDocument(traceCode);
+      allow update: if isSignedIn()
+        && canManageFlockData(resource.data.farmId)
+        && request.resource.data.farmId == resource.data.farmId
+        && validPublicTraceDocument(traceCode);
+      allow delete: if isAdmin() || isFarmOwner(resource.data.farmId);
+    }
+
+    // Permite collectionGroup('members').where('uid', '==', request.auth.uid).
+    // Esta regra concede somente leitura, nunca escrita.
+    match /{path=**}/members/{memberUid} {
+      allow get, list: if isAdmin()
+        || (isSignedIn()
+          && (request.auth.uid == memberUid
+            || resource.data.uid == request.auth.uid));
+    }
+
+    // Coleção global opcional de telemetria: leitura somente pelo Admin.
+    match /telemetry/{readingId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        || (isSignedIn()
+          && request.resource.data.get('farmId', '') != ''
+          && isActiveDeviceOfFarm(request.resource.data.farmId)
+          && request.resource.data.deviceUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+        && request.resource.data.status == 'active'
+        && request.resource.data.cycleId is int
+        && request.resource.data.revision is int
+        && request.resource.data.lastRecordId is string
+        && request.resource.data.lastRecordId.matches('^[A-Za-z0-9_-]{1,128}
+      return isSignedIn()
+        && request.auth.uid == memberUid
+        && getAfter(farmPath(farmId)).data.ownerId == request.auth.uid
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'owner'
+        && request.resource.data.allowedMetrics.hasOnly(starterMetrics());
+    }
+    function canCreateOperatorMembership(farmId, memberUid) {
+      return isFarmOwner(farmId)
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'operator'
+        && request.resource.data.allowedMetrics
+          .hasOnly(farmData(farmId).get('farmAllowedMetrics', []));
+    }
+    function canUpdateOperatorMembership(farmId, memberUid) {
+      return isFarmOwner(farmId)
+        && resource.data.uid == memberUid
+        && resource.data.role == 'operator'
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'operator'
+        && request.resource.data.allowedMetrics
+          .hasOnly(farmData(farmId).get('farmAllowedMetrics', []));
+    }
+
+    function canReadRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
+    }
+    function canCreateRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId) && request.resource.data.tipo == 'manejo');
+    }
+    function canUpdateRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId)
+          && resource.data.tipo == 'manejo'
+          && request.resource.data.tipo == 'manejo');
+    }
+
+    // Super Admin: cada usuário só consulta seu próprio documento; escrita é externa.
+    match /platform_admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Auditoria imutável.
+    match /admin_audit_logs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Perfil. O cliente não define privilégios nem troca a granja vinculada.
+    match /users/{uid} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && !request.resource.data.keys().hasAny(['role', 'isAdmin', 'plan']);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.get('role', null) == resource.data.get('role', null)
+        && request.resource.data.get('isAdmin', null) == resource.data.get('isAdmin', null)
+        && request.resource.data.get('plan', null) == resource.data.get('plan', null)
+        && request.resource.data.get('farmId', null) == resource.data.get('farmId', null);
+      allow delete: if isAdmin();
+    }
+
+    // Dispositivos são cadastrados pelo Admin. O ESP32 só envia heartbeat restrito.
+    match /devices/{deviceUid} {
+      allow read: if isAdmin()
+        || (isSignedIn() && request.auth.uid == deviceUid)
+        || (resource.data.get('farmId', '') != ''
+          && isFarmMember(resource.data.farmId));
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isSignedIn()
+          && request.auth.uid == deviceUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastSeenAt', 'rssi', 'acOk', 'batteryPct', 'fwVersion'
+          ]));
+    }
+
+    match /farms/{farmId} {
+      allow read: if isAdmin() || isFarmMember(farmId);
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.plan == 'beta'
+        && request.resource.data.active == true
+        && request.resource.data.farmAllowedMetrics.hasOnly(starterMetrics());
+      allow update: if isAdmin()
+        || (isFarmOwner(farmId)
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.plan == resource.data.plan
+          && request.resource.data.active == resource.data.active
+          && request.resource.data.farmAllowedMetrics == resource.data.farmAllowedMetrics);
+      allow delete: if isAdmin();
+
+      match /members/{memberUid} {
+        allow get, list: if isAdmin()
+          || (isSignedIn()
+            && (request.auth.uid == memberUid
+              || resource.data.uid == request.auth.uid))
+          || isFarmOwner(farmId);
+        allow create: if isAdmin()
+          || isInitialOwnerMembership(farmId, memberUid)
+          || canCreateOperatorMembership(farmId, memberUid);
+        allow update: if isAdmin()
+          || canUpdateOperatorMembership(farmId, memberUid);
+        allow delete: if isAdmin()
+          || (isFarmOwner(farmId) && resource.data.role == 'operator');
+      }
+
+      match /settings/{settingId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn()
+            && getAfter(farmPath(farmId)).data.ownerId == request.auth.uid);
+        allow update, delete: if isAdmin() || isFarmOwner(farmId);
+      }
+      match /flocks/{flockId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if canManageFlockData(farmId);
+      }
+      match /sanitary/{itemId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if canManageFlockData(farmId);
+      }
+      match /closed_flocks/{flockId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update: if canManageFlockData(farmId);
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+      }
+
+      // Valores financeiros arquivados em documento separado e inacessível a operadores sem permissão.
+      match /closed_flock_finance/{flockId} {
+        allow read: if canViewFinancials(farmId);
+        allow create, update: if isAdmin()
+          || (canManageFlockData(farmId) && canViewFinancials(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+      }
+      match /limits/{limitId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if isAdmin() || isFarmOwner(farmId);
+      }
+
+      match /records/{recordId} {
+        allow read: if canReadRecord(farmId);
+        allow create: if canCreateRecord(farmId);
+        allow update: if canUpdateRecord(farmId);
+        allow delete: if canViewFinancials(farmId)
+          || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
+      }
+
+      // A métrica faz parte do caminho; cada placa tem seu documento filho.
+      // Isso permite ao Firestore provar o filtro por métrica nas Security Rules.
+      match /sensor_latest/{metricKey} {
+        allow read: if canReadMetric(farmId, metricKey);
+        allow create, update, delete: if false;
+
+        match /devices/{deviceUid} {
+          allow read: if canReadMetric(farmId, metricKey);
+          allow create, update: if deviceUid == request.auth.uid
+            && deviceCanWriteMetric(farmId, metricKey);
+          allow delete: if isAdmin();
+        }
+      }
+      match /sensor_history/{readingId} {
+        allow read: if isAdmin()
+          || (isFarmMember(farmId)
+            && resource.data.metricKey in memberData(farmId).get('allowedMetrics', [])
+            && resource.data.metricKey in farmData(farmId).get('farmAllowedMetrics', []));
+        allow create: if deviceCanWriteMetric(farmId, request.resource.data.metricKey);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+      match /telemetry/{readingId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.deviceUid == request.auth.uid);
+        allow update, delete: if false;
+      }
+      match /relays/{relayId} {
+        allow read: if isAdmin() || isFarmMember(farmId) || isFarmDevice(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn() && isFarmMember(farmId) && canControlRelays(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+        allow update: if isAdmin()
+          || (isSignedIn()
+            && isFarmMember(farmId)
+            && canControlRelays(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'desiredOn', 'mode', 'updatedAt', 'updatedBy', 'name', 'desc'
+            ]))
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'actualOn', 'lastSyncAt'
+            ]));
+      }
+    }
+
+    // Página pública de rastreabilidade: apenas campos sanitizados e sem dados financeiros/pessoais.
+    function validPublicTraceDocument(traceCode) {
+      return request.resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.code == traceCode
+        && request.resource.data.farmId is string
+        && request.resource.data.farmName is string
+        && request.resource.data.flockName is string
+        && request.resource.data.publicNotes is string
+        && request.resource.data.published == true;
+    }
+
+    match /public_trace/{traceCode} {
+      // A leitura pública é somente por ID; não permite enumerar a coleção.
+      allow get: if resource.data.published == true
+        && resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ]);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && canManageFlockData(request.resource.data.farmId)
+        && validPublicTraceDocument(traceCode);
+      allow update: if isSignedIn()
+        && canManageFlockData(resource.data.farmId)
+        && request.resource.data.farmId == resource.data.farmId
+        && validPublicTraceDocument(traceCode);
+      allow delete: if isAdmin() || isFarmOwner(resource.data.farmId);
+    }
+
+    // Permite collectionGroup('members').where('uid', '==', request.auth.uid).
+    // Esta regra concede somente leitura, nunca escrita.
+    match /{path=**}/members/{memberUid} {
+      allow get, list: if isAdmin()
+        || (isSignedIn()
+          && (request.auth.uid == memberUid
+            || resource.data.uid == request.auth.uid));
+    }
+
+    // Coleção global opcional de telemetria: leitura somente pelo Admin.
+    match /telemetry/{readingId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        || (isSignedIn()
+          && request.resource.data.get('farmId', '') != ''
+          && isActiveDeviceOfFarm(request.resource.data.farmId)
+          && request.resource.data.deviceUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+        && request.resource.data.lastOperation in ['create', 'update', 'delete']
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+    function memberFlockLockHasMatchingRecord(farmId) {
+      return request.resource.data.lastOperation == 'delete'
+        ? !existsAfter(recordPath(farmId, request.resource.data.lastRecordId))
+        : (existsAfter(recordPath(farmId, request.resource.data.lastRecordId))
+          && linkedFlockId(getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data)
+            == request.resource.data.flockId);
+    }
+    function canWriteMemberFlockLock(farmId, lockDocId) {
+      let flockId = request.resource.data.get('flockId', '');
+      return isFarmMember(farmId)
+        && lockDocId == '__flock_lock__' + flockId
+        && memberFlockLockShape(flockId)
+        && existsAfter(flockPath(farmId, flockId))
+        && !(getAfter(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado'])
+        && !(getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting'])
+        && (
+          (request.method == 'create' && request.resource.data.revision == 1)
+          || (request.method == 'update'
+            && resource.data.flockId == flockId
+            && request.resource.data.cycleId == resource.data.cycleId
+            && request.resource.data.revision == resource.data.get('revision', 0) + 1)
+        )
+        && memberFlockLockHasMatchingRecord(farmId);
+    }
+    function recordRevisionWasAdvanced(farmId, recordId, data, operation) {
+      return !hasLinkedFlock(data)
+        || !data.keys().hasAny(['cycleId'])
+        || (existsAfter(flockLockPath(farmId, linkedFlockId(data)))
+          && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.status == 'active'
+          && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.cycleId == data.cycleId
+          && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.revision is int
+          && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.lastRecordId == recordId
+          && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.lastOperation == operation
+          && (
+            (exists(flockLockPath(farmId, linkedFlockId(data)))
+              && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.revision
+                == get(flockLockPath(farmId, linkedFlockId(data))).data.get('revision', 0) + 1)
+            || (!exists(flockLockPath(farmId, linkedFlockId(data)))
+              && getAfter(flockLockPath(farmId, linkedFlockId(data))).data.revision == 1)
+          ));
+    }
+    function canDeleteActiveFlock(farmId, flockId) {
+      let markerPath = lifecycleLockPath(farmId, 'flock_' + flockId);
+      return canManageFlockData(farmId)
+        && (
+          (resource.data.get('lifecycleStatus', '') == 'closing'
+            && existsAfter(archivePath(farmId, flockId))
+            && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
+            && existsAfter(flockLockPath(farmId, flockId))
+            && getAfter(flockLockPath(farmId, flockId)).data.status == 'closed')
+          || (resource.data.get('lifecycleStatus', '') == 'deleting'
+            && existsAfter(markerPath)
+            && getAfter(markerPath).data.action == 'delete_active_flock'
+            && getAfter(markerPath).data.expectedUpdatedAt == resource.data.updatedAt
+            && getAfter(markerPath).data.deletedBy == request.auth.uid)
+        );
+    }
+    function canDeleteClosedArchive(farmId, flockId) {
+      let markerPath = lifecycleLockPath(farmId, 'archive_' + flockId);
+      return (isAdmin() || isFarmOwner(farmId))
+        && existsAfter(markerPath)
+        && getAfter(markerPath).data.action == 'delete_closed_archive'
+        && getAfter(markerPath).data.expectedUpdatedAt == resource.data.updatedAt
+        && getAfter(markerPath).data.deletedBy == request.auth.uid
+        && !existsAfter(archivePath(farmId, flockId));
+    }
+    function archiveDeleteMarkerExists(farmId, flockId) {
+      let markerPath = lifecycleLockPath(farmId, 'archive_' + flockId);
+      return (isAdmin() || isFarmOwner(farmId))
+        && existsAfter(markerPath)
+        && getAfter(markerPath).data.action == 'delete_closed_archive'
+        && getAfter(markerPath).data.deletedBy == request.auth.uid
+        && !existsAfter(archivePath(farmId, flockId));
+    }
+
+    function isInitialOwnerMembership(farmId, memberUid) {
+      return isSignedIn()
+        && request.auth.uid == memberUid
+        && getAfter(farmPath(farmId)).data.ownerId == request.auth.uid
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'owner'
+        && request.resource.data.allowedMetrics.hasOnly(starterMetrics());
+    }
+    function canCreateOperatorMembership(farmId, memberUid) {
+      return isFarmOwner(farmId)
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'operator'
+        && request.resource.data.allowedMetrics
+          .hasOnly(farmData(farmId).get('farmAllowedMetrics', []));
+    }
+    function canUpdateOperatorMembership(farmId, memberUid) {
+      return isFarmOwner(farmId)
+        && resource.data.uid == memberUid
+        && resource.data.role == 'operator'
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role == 'operator'
+        && request.resource.data.allowedMetrics
+          .hasOnly(farmData(farmId).get('farmAllowedMetrics', []));
+    }
+
+    function canReadRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
+    }
+    function canCreateRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId) && request.resource.data.tipo == 'manejo');
+    }
+    function canUpdateRecord(farmId) {
+      return canViewFinancials(farmId)
+        || (isFarmMember(farmId)
+          && resource.data.tipo == 'manejo'
+          && request.resource.data.tipo == 'manejo');
+    }
+
+    // Super Admin: cada usuário só consulta seu próprio documento; escrita é externa.
+    match /platform_admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Auditoria imutável.
+    match /admin_audit_logs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Perfil. O cliente não define privilégios nem troca a granja vinculada.
+    match /users/{uid} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && !request.resource.data.keys().hasAny(['role', 'isAdmin', 'plan']);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.get('role', null) == resource.data.get('role', null)
+        && request.resource.data.get('isAdmin', null) == resource.data.get('isAdmin', null)
+        && request.resource.data.get('plan', null) == resource.data.get('plan', null)
+        && request.resource.data.get('farmId', null) == resource.data.get('farmId', null);
+      allow delete: if isAdmin();
+    }
+
+    // Dispositivos são cadastrados pelo Admin. O ESP32 só envia heartbeat restrito.
+    match /devices/{deviceUid} {
+      allow read: if isAdmin()
+        || (isSignedIn() && request.auth.uid == deviceUid)
+        || (resource.data.get('farmId', '') != ''
+          && isFarmMember(resource.data.farmId));
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isSignedIn()
+          && request.auth.uid == deviceUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastSeenAt', 'rssi', 'acOk', 'batteryPct', 'fwVersion'
+          ]));
+    }
+
+    match /farms/{farmId} {
+      allow read: if isAdmin() || isFarmMember(farmId);
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.plan == 'beta'
+        && request.resource.data.active == true
+        && request.resource.data.farmAllowedMetrics.hasOnly(starterMetrics());
+      allow update: if isAdmin()
+        || (isFarmOwner(farmId)
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.plan == resource.data.plan
+          && request.resource.data.active == resource.data.active
+          && request.resource.data.farmAllowedMetrics == resource.data.farmAllowedMetrics);
+      allow delete: if isAdmin();
+
+      match /members/{memberUid} {
+        allow get, list: if isAdmin()
+          || (isSignedIn()
+            && (request.auth.uid == memberUid
+              || resource.data.uid == request.auth.uid))
+          || isFarmOwner(farmId);
+        allow create: if isAdmin()
+          || isInitialOwnerMembership(farmId, memberUid)
+          || canCreateOperatorMembership(farmId, memberUid);
+        allow update: if isAdmin()
+          || canUpdateOperatorMembership(farmId, memberUid);
+        allow delete: if isAdmin()
+          || (isFarmOwner(farmId) && resource.data.role == 'operator');
+      }
+
+      match /settings/{settingId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn()
+            && getAfter(farmPath(farmId)).data.ownerId == request.auth.uid);
+        allow update, delete: if isAdmin() || isFarmOwner(farmId);
+      }
+      match /flocks/{flockId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if canManageFlockData(farmId);
+      }
+      match /sanitary/{itemId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if canManageFlockData(farmId);
+      }
+      match /closed_flocks/{flockId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update: if canManageFlockData(farmId);
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+      }
+
+      // Valores financeiros arquivados em documento separado e inacessível a operadores sem permissão.
+      match /closed_flock_finance/{flockId} {
+        allow read: if canViewFinancials(farmId);
+        allow create, update: if isAdmin()
+          || (canManageFlockData(farmId) && canViewFinancials(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+      }
+      match /limits/{limitId} {
+        allow read: if isAdmin() || isFarmMember(farmId);
+        allow create, update, delete: if isAdmin() || isFarmOwner(farmId);
+      }
+
+      match /records/{recordId} {
+        allow read: if canReadRecord(farmId);
+        allow create: if canCreateRecord(farmId);
+        allow update: if canUpdateRecord(farmId);
+        allow delete: if canViewFinancials(farmId)
+          || (isFarmMember(farmId) && resource.data.tipo == 'manejo');
+      }
+
+      // A métrica faz parte do caminho; cada placa tem seu documento filho.
+      // Isso permite ao Firestore provar o filtro por métrica nas Security Rules.
+      match /sensor_latest/{metricKey} {
+        allow read: if canReadMetric(farmId, metricKey);
+        allow create, update, delete: if false;
+
+        match /devices/{deviceUid} {
+          allow read: if canReadMetric(farmId, metricKey);
+          allow create, update: if deviceUid == request.auth.uid
+            && deviceCanWriteMetric(farmId, metricKey);
+          allow delete: if isAdmin();
+        }
+      }
+      match /sensor_history/{readingId} {
+        allow read: if isAdmin()
+          || (isFarmMember(farmId)
+            && resource.data.metricKey in memberData(farmId).get('allowedMetrics', [])
+            && resource.data.metricKey in farmData(farmId).get('farmAllowedMetrics', []));
+        allow create: if deviceCanWriteMetric(farmId, request.resource.data.metricKey);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+      match /telemetry/{readingId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.deviceUid == request.auth.uid);
+        allow update, delete: if false;
+      }
+      match /relays/{relayId} {
+        allow read: if isAdmin() || isFarmMember(farmId) || isFarmDevice(farmId);
+        allow create: if isAdmin() || isFarmOwner(farmId)
+          || (isSignedIn() && isFarmMember(farmId) && canControlRelays(farmId));
+        allow delete: if isAdmin() || isFarmOwner(farmId);
+        allow update: if isAdmin()
+          || (isSignedIn()
+            && isFarmMember(farmId)
+            && canControlRelays(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'desiredOn', 'mode', 'updatedAt', 'updatedBy', 'name', 'desc'
+            ]))
+          || (isActiveDeviceOfFarm(farmId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'actualOn', 'lastSyncAt'
+            ]));
+      }
+    }
+
+    // Página pública de rastreabilidade: apenas campos sanitizados e sem dados financeiros/pessoais.
+    function validPublicTraceDocument(traceCode) {
+      return request.resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.code == traceCode
+        && request.resource.data.farmId is string
+        && request.resource.data.farmName is string
+        && request.resource.data.flockName is string
+        && request.resource.data.publicNotes is string
+        && request.resource.data.published == true;
+    }
+
+    match /public_trace/{traceCode} {
+      // A leitura pública é somente por ID; não permite enumerar a coleção.
+      allow get: if resource.data.published == true
+        && resource.data.keys().hasOnly([
+          'code', 'farmId', 'farmName', 'flockName', 'profile', 'lineage',
+          'startDate', 'endDate', 'initialBirds', 'currentBirds', 'status',
+          'publicNotes', 'published', 'createdAt', 'updatedAt'
+        ]);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && canManageFlockData(request.resource.data.farmId)
+        && validPublicTraceDocument(traceCode);
+      allow update: if isSignedIn()
+        && canManageFlockData(resource.data.farmId)
+        && request.resource.data.farmId == resource.data.farmId
+        && validPublicTraceDocument(traceCode);
+      allow delete: if isAdmin() || isFarmOwner(resource.data.farmId);
+    }
+
+    // Permite collectionGroup('members').where('uid', '==', request.auth.uid).
+    // Esta regra concede somente leitura, nunca escrita.
+    match /{path=**}/members/{memberUid} {
+      allow get, list: if isAdmin()
+        || (isSignedIn()
+          && (request.auth.uid == memberUid
+            || resource.data.uid == request.auth.uid));
+    }
+
+    // Coleção global opcional de telemetria: leitura somente pelo Admin.
+    match /telemetry/{readingId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        || (isSignedIn()
+          && request.resource.data.get('farmId', '') != ''
+          && isActiveDeviceOfFarm(request.resource.data.farmId)
+          && request.resource.data.deviceUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+            && canWriteMemberFlockLock(farmId, flockId));
+        allow delete: if canDeleteActiveFlock(farmId, flockId);
       }
       match /sanitary/{itemId} {
         allow read: if isAdmin() || isFarmMember(farmId);
@@ -707,8 +1508,8 @@ service cloud.firestore {
         && lockDocId == '__flock_lock__' + flockId
         && memberFlockLockShape(flockId)
         && existsAfter(flockPath(farmId, flockId))
-        && !getAfter(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado']
-        && !getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting']
+        && !(getAfter(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado'])
+        && !(getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting'])
         && (
           (request.method == 'create' && request.resource.data.revision == 1)
           || (request.method == 'update'
