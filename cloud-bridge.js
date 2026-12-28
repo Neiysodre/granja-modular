@@ -1682,10 +1682,15 @@ const FlocksBridge = {
       if (hasLegacyFinance && !mayMigrateFinance) {
         throw new Error('Este arquivo ainda contém dados financeiros antigos. Entre como proprietário/administrador uma vez para a migração automática antes de reabri-lo.');
       }
-      const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
-      const financeSnapshot = hasLegacyFinance ? await transaction.get(financeRef) : null;
       const currentCycleId = Number(data.cycleId || 1);
       reopenedCycleId = currentCycleId;
+      const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id + '__cycle_' + currentCycleId);
+      const baseFinanceRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
+      const financeSnapshots = mayMigrateFinance
+        ? await Promise.all([transaction.get(financeRef), transaction.get(baseFinanceRef)])
+        : [null, null];
+      const financeSnapshot = financeSnapshots[0];
+      const baseFinanceSnapshot = financeSnapshots[1];
       // Reabrir desfaz o encerramento do mesmo grupo; não cria novo ciclo nem zera idade/aves.
       const restored = { ...data };
       [
@@ -1729,11 +1734,14 @@ const FlocksBridge = {
       const taskSnapshot = actualBarnRef ? relatedSnapshots[1] : relatedSnapshots[0];
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
       const financeExisting = financeSnapshot?.exists() ? financeSnapshot.data() : {};
+      const baseFinanceExisting = baseFinanceSnapshot?.exists() ? baseFinanceSnapshot.data() : {};
       const financePatch = {};
-      if (hasLegacyFinance && mayMigrateFinance) {
+      if (mayMigrateFinance) {
         financeKeys.forEach((key) => {
-          if ((financeExisting[key] === undefined || financeExisting[key] === null)
-              && data[key] !== undefined && data[key] !== null) {
+          if (financeExisting[key] !== undefined && financeExisting[key] !== null) return;
+          if (baseFinanceExisting[key] !== undefined && baseFinanceExisting[key] !== null) {
+            financePatch[key] = baseFinanceExisting[key];
+          } else if (data[key] !== undefined && data[key] !== null) {
             financePatch[key] = data[key];
           }
         });
@@ -1759,8 +1767,8 @@ const FlocksBridge = {
           ...financePatch,
           flockId: id,
           cycleId: currentCycleId,
-          updatedAt: financeExisting.updatedAt || data.closedAt || data.updatedAt || serverTimestamp(),
-          updatedBy: financeExisting.updatedBy || user.uid
+          updatedAt: financeExisting.updatedAt || baseFinanceExisting.updatedAt || data.closedAt || data.updatedAt || serverTimestamp(),
+          updatedBy: financeExisting.updatedBy || baseFinanceExisting.updatedBy || user.uid
         }, { merge: true });
       }
       transaction.update(closedRef, {
@@ -2163,9 +2171,16 @@ const FlocksBridge = {
     }
 
     const settled = await Promise.all(flocks.map(async (flock) => {
-      const finance = await getDoc(farmDoc(
-        safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)
-      ));
+      const financeId = safeText(flock.originalId || flock.id);
+      const cycleFinanceRef = farmDoc(
+        safeFarmId, 'closed_flock_finance',
+        financeId + '__cycle_' + Number(flock.cycleId || 1)
+      );
+      const baseFinanceRef = farmDoc(safeFarmId, 'closed_flock_finance', financeId);
+      const cycleFinance = await getDoc(cycleFinanceRef);
+      const finance = cycleFinance.exists()
+        ? cycleFinance
+        : await getDoc(baseFinanceRef);
       return { flock, finance: snapshotObject(finance) || {} };
     }));
     return settled.map(({ flock, finance }) => {
