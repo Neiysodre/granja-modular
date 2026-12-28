@@ -1405,15 +1405,21 @@ const FlocksBridge = {
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
         if (canStoreFinancialSummary) {
-          transaction.set(financeRef, {
+          const financePayload = {
             flockId: id,
-            sales: Number(sales || 0),
-            expenses: Number(expenses || 0),
-            realizedBalance: Number(realizedBalance || 0),
             cycleId,
             updatedAt: serverTimestamp(),
             updatedBy: user.uid
-          }, { merge: true });
+          };
+          if (sales !== undefined && sales !== null) financePayload.sales = Number(sales);
+          else if (sourceSales !== undefined && sourceSales !== null) financePayload.sales = Number(sourceSales);
+          if (expenses !== undefined && expenses !== null) financePayload.expenses = Number(expenses);
+          else if (sourceExpenses !== undefined && sourceExpenses !== null) financePayload.expenses = Number(sourceExpenses);
+          if (realizedBalance !== undefined && realizedBalance !== null) financePayload.realizedBalance = Number(realizedBalance);
+          else if (sourceBalance !== undefined && sourceBalance !== null) financePayload.realizedBalance = Number(sourceBalance);
+          if (sourceTotalCost !== undefined && sourceTotalCost !== null) financePayload.totalCost = Number(sourceTotalCost);
+          if (sourceAcquisition !== undefined && sourceAcquisition !== null) financePayload.custoAquisicao = Number(sourceAcquisition);
+          transaction.set(financeRef, financePayload, { merge: true });
         }
         const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
         if (barn.activeFlockId && barn.activeFlockId !== id) {
