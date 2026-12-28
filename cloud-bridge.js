@@ -630,12 +630,37 @@ const FlocksBridge = {
         updatedAt: serverTimestamp(),
         updatedBy: requireCurrentUser().uid
       }, { merge: true });
-    } else {
-      batch.delete(financeRef);
     }
+    // Preserva documentos financeiros quando o solicitante não possui permissão financeira.
     batch.delete(sourceRef);
     await batch.commit();
     return true;
+  },
+
+  async reopen(farmId, flockId) {
+    assertCloudReady();
+    const id = safeText(flockId);
+    if (!id) throw new Error('Identificador do lote inválido.');
+    const closedRef = farmDoc(farmId, 'closed_flocks', id);
+    const activeRef = farmDoc(farmId, 'flocks', id);
+    const snapshot = await getDoc(closedRef);
+    if (!snapshot.exists()) throw new Error('Lote encerrado não encontrado.');
+    const data = snapshot.data();
+    if (data.status === 'reaberto') throw new Error('Este lote já foi reaberto.');
+    const restored = { ...data };
+    [
+      'status','closedAt','originalId','dataEncerramento','motivoEncerramento',
+      'observacaoEncerramento','vazioSanitarioDias','dataLiberacaoGalpao',
+      'releaseDate','durationDays','mortality','birdsDiscarded','birdsSold',
+      'eggsGood','eggsBroken','eggsDirty','productionKg','sales','expenses',
+      'realizedBalance','linkedRecords','avesVivasFinal','viabilidadeFinalPct','summaryBasis'
+    ].forEach((key) => { delete restored[key]; });
+    const user = requireCurrentUser();
+    const batch = writeBatch(db);
+    batch.set(activeRef, { ...restored, status:'ativo', reopenedAt:serverTimestamp(), reopenedBy:user.uid, updatedAt:serverTimestamp() });
+    batch.update(closedRef, { status:'reaberto', reopenedAt:serverTimestamp(), reopenedBy:user.uid, updatedAt:serverTimestamp() });
+    await batch.commit();
+    return { id, ...restored, status:'ativo' };
   },
 
   async removeClosed(farmId, flockId) {
