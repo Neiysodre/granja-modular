@@ -841,19 +841,40 @@ const RecordsBridge = {
 const FlocksBridge = {
   async list(farmId) {
     assertCloudReady();
+    const safeFarmId = assertFarmId(farmId);
     const result = await getDocs(query(
-      collection(db, 'farms', assertFarmId(farmId), 'flocks'),
+      collection(db, 'farms', safeFarmId, 'flocks'),
       orderBy('createdAt', 'desc')
     ));
+    const flocks = docsArray(result).filter((flock) =>
+      !String(flock.id || '').startsWith('__barn_lock__')
+      && !String(flock.id || '').startsWith('__flock_lock__')
+    );
     const mayReadFinancials = canViewFinancialsInCurrentContext();
-    return docsArray(result)
-      .filter((flock) => !String(flock.id || '').startsWith('__barn_lock__') && !String(flock.id || '').startsWith('__flock_lock__'))
-      .map((flock) => {
-        if (mayReadFinancials) return flock;
+    if (!mayReadFinancials || !flocks.length) {
+      return flocks.map((flock) => {
         const safeFlock = { ...flock };
-        ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safeFlock[key]; });
+        ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => {
+          delete safeFlock[key];
+        });
         return safeFlock;
       });
+    }
+
+    const settled = await Promise.all(flocks.map(async (flock) => {
+      const finance = snapshotObject(await getDoc(
+        farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.id))
+      )) || {};
+      const reopenedAt = timestampToMillis(flock.reopenedAt);
+      const financeUpdatedAt = timestampToMillis(finance.updatedAt);
+      const financeCycleMatches = finance.cycleId !== undefined
+        && Number(finance.cycleId) === Number(flock.cycleId || 1);
+      const hasCurrentCycleFinance = reopenedAt
+        ? financeUpdatedAt > reopenedAt
+        : (financeCycleMatches || (!flock.cycleStartedAt && !finance.cycleId));
+      return { ...flock, ...(hasCurrentCycleFinance ? finance : {}) };
+    }));
+    return settled;
   },
 
   async add(farmId, data) {
@@ -891,6 +912,7 @@ const FlocksBridge = {
         ...source,
         barnLockId: barnRef.id,
         lifecycleStatus: 'active',
+        financiallySanitized: true,
         farmId: safeFarmId,
         createdBy: user.uid,
         createdAt: serverTimestamp(),
@@ -946,7 +968,7 @@ const FlocksBridge = {
           throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
         }
       }
-      const safePatch = { ...data, barnLockId: newBarnRef.id };
+      const safePatch = { ...data, barnLockId: newBarnRef.id, financiallySanitized: true };
       ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
       transaction.update(flockRef, { ...safePatch, updatedAt: serverTimestamp() });
       refs.forEach((ref, index) => {
