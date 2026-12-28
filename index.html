@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#059669" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="description" content="Gestão de granjas familiares de postura e corte." />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./assets/granja-modular.svg" type="image/svg+xml" />
@@ -58,6 +61,14 @@
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     body { font-family: 'Inter', system-ui, sans-serif; transition: background-color 0.25s ease, color 0.25s ease; }
+    html, body {
+      box-sizing: border-box;
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      background-color: #f8fafc;
+    }
+    html.dark, html.dark body { background-color: #0b1120; }
 
     /* Animações suaves de transição entre telas */
     @keyframes fadeSlideUp {
@@ -107,8 +118,8 @@
     .weather-rain{position:absolute;left:29px;top:65px;width:3px;height:13px;border-radius:4px;background:#bae6fd;transform:rotate(18deg);box-shadow:15px 4px 0 #bae6fd,30px -1px 0 #bae6fd;animation:weatherRainFall .85s linear infinite}
     .weather-lightning{position:absolute;left:54px;top:57px;width:0;height:0;border-left:9px solid transparent;border-right:4px solid transparent;border-top:24px solid #fde68a;filter:drop-shadow(0 0 5px rgba(253,230,138,.7));transform:skew(-14deg)}
     .weather-compass-needle{transform-origin:50% 50%;transition:transform .7s cubic-bezier(.2,.8,.2,1)}
-    .weather-modal-backdrop{position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(2,6,23,.66);backdrop-filter:blur(8px);animation:weatherFadeIn .18s ease-out}
-    .weather-modal{width:min(100%,1040px);max-height:calc(100dvh - 2rem);display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(148,163,184,.28);border-radius:1.4rem;background:#f8fafc;color:#0f172a;box-shadow:0 28px 80px rgba(2,6,23,.38);animation:weatherModalIn .22s cubic-bezier(.2,.8,.2,1)}
+    .weather-modal-backdrop{position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left));background:rgba(2,6,23,.66);backdrop-filter:blur(8px);animation:weatherFadeIn .18s ease-out}
+    .weather-modal{width:min(100%,1040px);max-height:calc(100dvh - max(1rem,env(safe-area-inset-top)) - max(1rem,env(safe-area-inset-bottom)));display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(148,163,184,.28);border-radius:1.4rem;background:#f8fafc;color:#0f172a;box-shadow:0 28px 80px rgba(2,6,23,.38);animation:weatherModalIn .22s cubic-bezier(.2,.8,.2,1)}
     .dark .weather-modal{background:#0f172a;color:#f8fafc}
     .weather-modal-scroll{overflow-y:auto;overscroll-behavior:contain;padding:1rem 1.1rem 1.25rem}
     .weather-tabs{display:flex;gap:.35rem;overflow-x:auto;padding:.25rem .25rem .65rem;scrollbar-width:thin}
@@ -134,7 +145,7 @@
     @keyframes weatherRainFall{0%{opacity:.2;transform:translateY(-5px) rotate(18deg)}50%{opacity:1}100%{opacity:.2;transform:translateY(7px) rotate(18deg)}}
     @keyframes weatherFadeIn{from{opacity:0}to{opacity:1}}
     @keyframes weatherModalIn{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
-    @media(max-width:640px){.weather-modal-backdrop{align-items:flex-end;padding:0}.weather-modal{width:100%;max-height:calc(96dvh - env(safe-area-inset-top));border-radius:1.35rem 1.35rem 0 0;padding-bottom:env(safe-area-inset-bottom)}.weather-modal-scroll{padding:.9rem .85rem 1rem}.weather-chart-wrap{height:205px}.weather-scene{width:88px;flex-basis:88px}}
+    @media(max-width:640px){.weather-modal-backdrop{align-items:flex-end;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}.weather-modal{width:100%;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:1.35rem 1.35rem 0 0;padding-bottom:env(safe-area-inset-bottom)}.weather-modal-scroll{padding:.9rem .85rem 1rem}.weather-chart-wrap{height:205px}.weather-scene{width:88px;flex-basis:88px}}
     @media(prefers-reduced-motion:reduce){.weather-widget,.weather-scene *,.weather-modal-backdrop,.weather-modal{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
     /* Sistema visual compartilhado — fora do escopo isolado do módulo meteorológico. */
@@ -861,6 +872,46 @@
       #modal-root .gm-image-palette-backdrop { transition:none!important; }
     }
 
+    /* PWA Android: barras do app, recortes e safe areas. Mantém o desktop inalterado. */
+    @media (max-width: 1023px) {
+      html, body { overflow-x: clip; }
+
+      #app header.sticky {
+        padding-top: max(.625rem, env(safe-area-inset-top));
+        padding-bottom: .625rem;
+        padding-left: max(.75rem, env(safe-area-inset-left));
+        padding-right: max(.75rem, env(safe-area-inset-right));
+        background-color: #f8fafc;
+      }
+      .dark #app header.sticky { background-color: #0b1120; }
+
+      #app .gm-bottom-nav {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding-bottom: max(.55rem, env(safe-area-inset-bottom));
+        padding-left: max(.5rem, env(safe-area-inset-left));
+        padding-right: max(.5rem, env(safe-area-inset-right));
+        background: #f8fafc;
+      }
+      .dark #app .gm-bottom-nav { background: #0b1120; }
+
+      #app .gm-main-content {
+        padding-bottom: calc(5rem + env(safe-area-inset-bottom) + 1.25rem);
+      }
+
+      #toast-container {
+        left: auto;
+        right: max(1rem, env(safe-area-inset-right));
+        bottom: calc(5rem + env(safe-area-inset-bottom) + 1rem);
+        width: min(24rem, calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
+        max-width: none;
+        max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 7rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-night-900 dark:text-slate-100 antialiased selection:bg-agro-500/30">
@@ -1253,8 +1304,7 @@
       html.style.setProperty('--gm-ambient-opacity',opacity);
       html.dataset.gmColorMode = gmColorMode;
       html.dataset.gmAmbient = intensity;
-      const themeMeta = document.querySelector('meta[name="theme-color"]');
-      if (themeMeta) themeMeta.setAttribute('content',accent);
+      syncPwaThemeColor();
       const preview = document.querySelector('#gm-color-settings .gm-color-preview');
       if (preview) preview.style.background = 'linear-gradient(120deg,' + accent + ',' + accent2 + ')';
     }
@@ -2172,12 +2222,20 @@
       if (weatherModalOpen) renderWeatherModal();
     }
 
+    function syncPwaThemeColor() {
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (!themeMeta) return;
+      const isDark = document.documentElement.classList.contains('dark');
+      themeMeta.setAttribute('content', isDark ? '#0b1120' : '#f8fafc');
+    }
+
     function applyTheme() {
       if (state.theme === 'dark') {
         document.documentElement.classList.add('dark');
       } else {
         document.documentElement.classList.remove('dark');
       }
+      syncPwaThemeColor();
     }
 
     function setRoute(r) {
