@@ -426,15 +426,6 @@ service cloud.firestore {
         && getAfter(markerPath).data.deletedBy == request.auth.uid
         && !existsAfter(archivePath(farmId, flockId));
     }
-    function legacyCloseCanDeleteEmptyFinance(farmId, flockId) {
-      return canManageFlockData(farmId)
-        && !canViewFinancials(farmId)
-        && legacyCloseTransition(farmId, flockId)
-        && !exists(financePath(farmId, flockId))
-        && existsAfter(archivePath(farmId, flockId))
-        && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
-        && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data);
-    }
     function legacyCloseTransition(farmId, flockId) {
       let legacyFlock = get(flockPath(farmId, flockId)).data;
       return exists(flockPath(farmId, flockId))
@@ -442,6 +433,19 @@ service cloud.firestore {
         && !hasBarnAssignment(legacyFlock)
         && !exists(flockLockPath(farmId, flockId))
         && !existsAfter(flockPath(farmId, flockId));
+    }
+
+    function legacyCloseCanDeleteEmptyFinance(farmId, flockId) {
+      return canManageFlockData(farmId)
+        && !canViewFinancials(farmId)
+        && legacyCloseTransition(farmId, flockId)
+        && (
+          !exists(financePath(farmId, flockId))
+          || publicArchiveFinanceIsSafe(get(financePath(farmId, flockId)).data)
+        )
+        && existsAfter(archivePath(farmId, flockId))
+        && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
+        && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data);
     }
 
     function isInitialOwnerMembership(farmId, memberUid) {
