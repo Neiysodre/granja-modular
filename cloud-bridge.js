@@ -1205,6 +1205,7 @@ const FlocksBridge = {
           originalId: id,
           closureHistory: history.slice(-20),
           lifecycleStatus: 'closed',
+          financiallySanitized: true,
           status: 'closed',
           dataEncerramento: summary.dataEncerramento || releaseText || '',
           closedAt: serverTimestamp(),
@@ -1468,32 +1469,97 @@ const FlocksBridge = {
   async listClosed(farmId, includeFinancials = null) {
     assertCloudReady();
     const safeFarmId = assertFarmId(farmId);
-    const result = await getDocs(query(
-      collection(db, 'farms', safeFarmId, 'closed_flocks'),
-      orderBy('closedAt', 'desc')
-    ));
-    const flocks = docsArray(result);
     const mayReadFinancials = includeFinancials === true
       || (includeFinancials === null && canViewFinancialsInCurrentContext());
-    if (!mayReadFinancials || !flocks.length) {
+    const base = collection(db, 'farms', safeFarmId, 'closed_flocks');
+    const result = await getDocs(query(
+      base,
+      ...(mayReadFinancials ? [] : [where('financiallySanitized', '==', true)]),
+      orderBy('closedAt', 'desc')
+    ));
+    let flocks = docsArray(result);
+    if (!flocks.length) return flocks;
+
+    // Migração incremental e idempotente dos arquivos legados. Um usuário com
+    // permissão financeira e de gestão move os campos protegidos para a coleção
+    // privada antes de liberar o documento operacional para membros comuns.
+    if (mayReadFinancials && canManageFlockDataInCurrentContext()) {
+      flocks = await Promise.all(flocks.map(async (flock) => {
+        if (flock.financiallySanitized === true) return flock;
+        const archiveRef = farmDoc(safeFarmId, 'closed_flocks', safeText(flock.id));
+        const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id));
+        let sanitized = { ...flock };
+        await runTransaction(db, async (transaction) => {
+          const currentSnapshot = await transaction.get(archiveRef);
+          if (!currentSnapshot.exists()) return;
+          const current = currentSnapshot.data();
+          if (current.financiallySanitized === true) {
+            sanitized = { id: flock.id, ...current };
+            return;
+          }
+          const finance = {};
+          ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => {
+            if (Object.prototype.hasOwnProperty.call(current, key)
+                && current[key] !== undefined && current[key] !== null) {
+              finance[key] = current[key];
+            }
+          });
+          if (Object.keys(finance).length) {
+            transaction.set(financeRef, {
+              ...finance,
+              flockId: safeText(current.originalId || current.id || flock.id),
+              cycleId: Number(current.cycleId || 1),
+              updatedAt: serverTimestamp(),
+              updatedBy: activeContext?.user?.uid || requireCurrentUser().uid
+            }, { merge: true });
+          }
+          transaction.update(archiveRef, {
+            sales: null,
+            expenses: null,
+            realizedBalance: null,
+            totalCost: null,
+            custoAquisicao: null,
+            financiallySanitized: true,
+            financialSanitizedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          sanitized = {
+            id: flock.id,
+            ...current,
+            sales: null,
+            expenses: null,
+            realizedBalance: null,
+            totalCost: null,
+            custoAquisicao: null,
+            financiallySanitized: true
+          };
+        });
+        return sanitized;
+      }));
+    }
+
+    if (!mayReadFinancials) {
       return flocks.map((flock) => {
         const safeFlock = { ...flock };
-        ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => { delete safeFlock[key]; });
+        ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => {
+          delete safeFlock[key];
+        });
         return safeFlock;
       });
     }
+
     const settled = await Promise.all(flocks.map(async (flock) => {
-      const finance = await getDoc(farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)));
+      const finance = await getDoc(farmDoc(
+        safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)
+      ));
       return { flock, finance: snapshotObject(finance) || {} };
     }));
     return settled.map(({ flock, finance }) => {
-      // Não atribui ao ciclo atual um resumo financeiro salvo antes da reabertura.
       const reopenedAt = timestampToMillis(flock.reopenedAt);
       const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
       const financeUpdatedAt = timestampToMillis(finance.updatedAt);
-      const financeCycleMatches = finance.cycleId !== undefined && Number(finance.cycleId) === Number(flock.cycleId || 1);
-      // Ao reabrir o mesmo ciclo, um resumo anterior não é reutilizado:
-      // ele só volta a aparecer depois de uma nova gravação financeira.
+      const financeCycleMatches = finance.cycleId !== undefined
+        && Number(finance.cycleId) === Number(flock.cycleId || 1);
       const hasCurrentCycleFinance = reopenedAt
         ? financeUpdatedAt > reopenedAt
         : (financeCycleMatches || (!cycleStartedAt && !finance.cycleId));
