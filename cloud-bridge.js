@@ -808,6 +808,11 @@ const FlocksBridge = {
     const flockRef = operationId ? doc(flocks, operationId) : doc(flocks);
     const source = { ...(data || {}) };
     delete source.idempotencyKey;
+    delete source.custoAquisicao;
+    delete source.sales;
+    delete source.expenses;
+    delete source.realizedBalance;
+    delete source.totalCost;
     const barnRef = barnRecordLockRef(safeFarmId, source.galpao || source.setor);
     if (!barnRef) throw new Error('Informe o galpão ou setor para controlar o vazio sanitário.');
     const flockLockRef = flockRecordLockRef(safeFarmId, flockRef.id);
@@ -881,7 +886,9 @@ const FlocksBridge = {
           throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
         }
       }
-      transaction.update(flockRef, { ...data, updatedAt: serverTimestamp() });
+      const safePatch = { ...data };
+      ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
+      transaction.update(flockRef, { ...safePatch, updatedAt: serverTimestamp() });
       refs.forEach((ref, index) => {
         const lock = lockSnapshots[index].exists() ? lockSnapshots[index].data() : {};
         transaction.set(ref, {
@@ -1012,8 +1019,16 @@ const FlocksBridge = {
               });
             }
           }
+          const {
+            sales: sourceSales,
+            expenses: sourceExpenses,
+            realizedBalance: sourceBalance,
+            totalCost: sourceTotalCost,
+            custoAquisicao: sourceAcquisition,
+            ...publicFlockData
+          } = currentFlock;
           const archivedData = {
-            ...currentFlock,
+            ...publicFlockData,
             ...operationalSummary,
             originalId: id,
             closureHistory: history.slice(-20),
