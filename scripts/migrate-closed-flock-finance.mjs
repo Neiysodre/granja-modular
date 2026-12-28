@@ -52,11 +52,10 @@ function releaseTimestamp(flock) {
   const closed = flock.dataEncerramento;
   const duration = Number(flock.vazioSanitarioDias || flock.durationDays || 0);
   if (closed && Number.isFinite(duration) && duration > 0) {
-    const start = new Date(String(closed).slice(0, 10) + 'T12:00:00-03:00');
-    if (Number.isFinite(start.getTime())) {
-      start.setUTCDate(start.getUTCDate() + Math.ceil(duration));
-      start.setUTCHours(2, 59, 59, 0); // 23:59:59 no fuso UTC-3
-      return start;
+    const parts = String(closed).slice(0, 10).split('-').map(Number);
+    if (parts.length === 3 && parts.every(Number.isFinite)) {
+      // Encerramento + N dias, até 23:59:59 no fuso UTC-3.
+      return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Math.ceil(duration) + 1, 2, 59, 59));
     }
   }
   return null;
@@ -67,7 +66,7 @@ function financeDestinationId(flock, fallbackId) {
   const cycleId = Number(flock.cycleId || 1);
   // Um arquivo já reaberto representa um ciclo passado. Nunca grave seu
   // snapshot como se fosse o financeiro do lote ativo atual.
-  return flock.status === 'reaberto'
+  return flock.status === 'reaberto' || Boolean(flock.reopenedAt)
     ? originalId + '__cycle_' + cycleId
     : originalId;
 }
