@@ -5,7 +5,7 @@ function install(){
  if(window.__gmLotesPlusInstalled||!window.GranjaModular||!window.GM4)return;
  window.__gmLotesPlusInstalled=true;
  const GM=window.GranjaModular,S=GM.Services,st=GM.state,C=window.GranjaCloud,$=id=>document.getElementById(id);
- const esc=v=>GM.escapeHtml(String(v??'')),arg=v=>'&quot;'+JSON.stringify(String(v??'')).slice(1,-1).replace(/&/g,'\\u0026').replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/'/g,'\\u0027').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029')+'&quot;';
+ const esc=v=>GM.escapeHtml(String(v??'')),arg=v=>JSON.stringify(String(v??'')).replace(/&/g,'&amp;').replace(/\"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
  const n=v=>{if(v===null||v===undefined||v===''||String(v).trim()==='')return null;const x=Number(v);return Number.isFinite(x)?x:null;};
  const fmt=(v,d=1)=>v===null||v===undefined||!Number.isFinite(v)?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:d});
  const brl=v=>v===null||v===undefined||!Number.isFinite(v)?'—':GM.formatBRL(v);
@@ -35,10 +35,10 @@ function install(){
  const sumKeys=(rows,keys)=>rows.reduce((s,r)=>s+keys.reduce((a,k)=>a+Math.max(0,n(r[k])??0),0),0);
  const ui=st.loteUI||(st.loteUI={tab:'ativos',query:'',profile:st.profile||'todos',editId:null,modalId:null});
  let loteCharts=[];
- let activeSubmitOperation=null,activeSubmitFlockId=null,activeSubmitProfile=null,previousFarmProfile=null;
+ let activeSubmitOperation=null,activeSubmitForm=null,activeSubmitFlockId=null,activeSubmitProfile=null,previousFarmProfile=null;
  const clearSubmitContext=()=>{
   if(activeSubmitProfile!==null)st.profile=previousFarmProfile;
-  activeSubmitOperation=null;activeSubmitFlockId=null;activeSubmitProfile=null;previousFarmProfile=null;
+  activeSubmitOperation=null;activeSubmitForm=null;activeSubmitFlockId=null;activeSubmitProfile=null;previousFarmProfile=null;
  };
  const rawDataInsert=S.DataService.insert.bind(S.DataService);
  S.DataService.insert=async function(table,data){
@@ -65,14 +65,18 @@ function install(){
    }
   }
   const promise=rawDataInsert(table,enriched);
-  if(table==='records'&&activeSubmitOperation)clearSubmitContext();
+  const submittedForm=activeSubmitForm;
+  if(table==='records'&&activeSubmitOperation){
+   clearSubmitContext();
+   promise.then(()=>{if(submittedForm)delete submittedForm.dataset.gmOperationId;},()=>{});
+  }
   return promise;
  };
  document.addEventListener('submit',event=>{
   const form=event.target;
   if(!form||form.tagName!=='FORM')return;
   const lotSelect=form.querySelector('select[data-gm-lot-select="true"]');
-  activeSubmitOperation=operationId(form);
+  activeSubmitOperation=operationId(form);activeSubmitForm=form;
   activeSubmitFlockId=lotSelect&&lotSelect.value?String(lotSelect.value):null;
   if(activeSubmitFlockId){
    const f=getLot(activeSubmitFlockId);
