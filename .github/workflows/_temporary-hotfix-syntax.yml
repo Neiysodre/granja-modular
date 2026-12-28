@@ -1,0 +1,47 @@
+name: Temporary hotfix syntax verification
+
+on:
+  push:
+    branches:
+      - hotfix/runtime-errors-pr15
+
+jobs:
+  node-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run node --check on repository JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            echo "Checking $file"
+            node --check "$file"
+          done < <(git ls-files -z '*.js' '*.mjs')
+      - name: Parse index classic scripts in shared global scope
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const matches = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)];
+          const chunks = [];
+          for (const match of matches) {
+            const attrs = match[1];
+            const body = match[2];
+            const srcMatch = attrs.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);
+            const type = (attrs.match(/\\btype\\s*=\\s*["']([^"']+)["']/i) || [])[1] || 'classic';
+            if (type === 'module') continue;
+            if (srcMatch) {
+              const src = srcMatch[1];
+              if (src.startsWith('./')) chunks.push(fs.readFileSync(src.slice(2), 'utf8'));
+            } else if (body.trim()) {
+              chunks.push(body);
+            }
+          }
+          fs.writeFileSync('/tmp/index-classic-scope.js', chunks.join('\\n;\\n'));
+          NODE
+          node --check /tmp/index-classic-scope.js
