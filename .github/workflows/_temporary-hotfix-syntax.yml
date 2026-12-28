@@ -27,13 +27,13 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const html = fs.readFileSync('index.html', 'utf8');
-          const matches = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)];
+          const matches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
           const chunks = [];
           for (const match of matches) {
             const attrs = match[1];
             const body = match[2];
-            const srcMatch = attrs.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);
-            const type = (attrs.match(/\\btype\\s*=\\s*["']([^"']+)["']/i) || [])[1] || 'classic';
+            const srcMatch = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+            const type = (attrs.match(/\btype\s*=\s*["']([^"']+)["']/i) || [])[1] || 'classic';
             if (type === 'module') continue;
             if (srcMatch) {
               const src = srcMatch[1];
@@ -42,6 +42,6 @@ jobs:
               chunks.push(body);
             }
           }
-          fs.writeFileSync('/tmp/index-classic-scope.js', chunks.join('\\n;\\n'));
+          fs.writeFileSync('/tmp/index-classic-scope.js', chunks.join('\n;\n'));
           NODE
           node --check /tmp/index-classic-scope.js
