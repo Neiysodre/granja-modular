@@ -827,6 +827,9 @@ const FlocksBridge = {
       const flock = sourceBefore.data();
       const cycleLockBefore = await getDoc(flockLockRef);
       const expectedRevision = Number(cycleLockBefore.exists() ? cycleLockBefore.data().revision || 0 : 0);
+      if (summary.recordsRevision !== undefined && Number(summary.recordsRevision) !== expectedRevision) {
+        throw new Error('Os lançamentos deste lote mudaram durante a confirmação. Confira os indicadores e tente encerrar novamente.');
+      }
       const cycleId = Number(cycleLockBefore.exists()
         ? cycleLockBefore.data().cycleId || flock.cycleId || 1
         : flock.cycleId || 1);
@@ -837,6 +840,7 @@ const FlocksBridge = {
         && recordCycleMatches(record, flock, cycleId)
       );
       const taskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + cycleId);
+      const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
       const barnRef = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
       const releaseText = safeText(summary.dataLiberacaoGalpao || summary.releaseDate);
       const releaseDate = releaseText ? new Date(releaseText + 'T23:59:59') : null;
@@ -863,6 +867,11 @@ const FlocksBridge = {
           const barnSnapshot = barnRef ? snapshots[4] : null;
           if (!sourceSnapshot.exists()) throw new Error('O lote já foi encerrado por outra sessão.');
           const currentFlock = sourceSnapshot.data();
+          if (safeText(currentFlock.galpao || currentFlock.setor) !== safeText(flock.galpao || flock.setor)) {
+            const conflict = new Error('RETRY_RECORD_REVISION');
+            conflict.code = 'RETRY_RECORD_REVISION';
+            throw conflict;
+          }
           if (['closed', 'encerrado'].includes(String(currentFlock.status || '').toLowerCase())) {
             throw new Error('O lote já foi encerrado por outra sessão.');
           }
@@ -919,14 +928,28 @@ const FlocksBridge = {
             revision: currentRevision + 1,
             updatedAt: serverTimestamp(), updatedBy: user.uid
           });
+          if (canStoreFinancialSummary) {
+            transaction.set(financeRef, {
+              flockId: id,
+              sales: Number(sales || 0),
+              expenses: Number(expenses || 0),
+              realizedBalance: Number(realizedBalance || 0),
+              cycleId,
+              updatedAt: serverTimestamp(),
+              updatedBy: user.uid
+            }, { merge: true });
+          }
           if (barnRef) {
             const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+            const existingUntil = timestampToMillis(barn.blockedUntil);
+            const requestedUntil = releaseDate ? releaseDate.getTime() : 0;
+            const keepExistingBlock = existingUntil > requestedUntil;
             transaction.set(barnRef, {
               tipo: 'manejo', recordLock: true, lockType: 'barn',
               barnName: safeText(currentFlock.galpao || currentFlock.setor),
               revision: Number(barn.revision || 0) + 1,
-              blockedUntil: releaseDate || null,
-              blockedByFlockId: id,
+              blockedUntil: keepExistingBlock ? barn.blockedUntil : (releaseDate || null),
+              blockedByFlockId: keepExistingBlock ? (barn.blockedByFlockId || id) : id,
               updatedAt: serverTimestamp(), updatedBy: user.uid
             });
           }
@@ -973,7 +996,6 @@ const FlocksBridge = {
     const taskRefs = existingTasks.docs.map((snapshot) => snapshot.ref);
 
     return runTransaction(db, async (transaction) => {
-      const barnRef = null;
       const [closedSnapshot, activeSnapshot, flockLockSnapshot] = await Promise.all([
         transaction.get(closedRef),
         transaction.get(activeRef),
