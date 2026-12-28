@@ -498,6 +498,7 @@ service cloud.firestore {
           );
         allow delete: if archiveDeleteMarkerExists(farmId, flockId)
           || (canManageFlockData(farmId)
+            && canViewFinancials(farmId)
             && legacyCloseTransition(farmId, flockId)
             && existsAfter(archivePath(farmId, flockId))
             && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
