@@ -164,6 +164,12 @@ service cloud.firestore {
         || (data.barnLockId is string
           && existsAfter(barnLockPath(farmId, data.barnLockId))
           && (
+            (data.get('galpao', '') != ''
+              && data.get('galpao', '') == getAfter(barnLockPath(farmId, data.barnLockId)).data.get('barnName', ''))
+            || (data.get('galpao', '') == ''
+              && data.get('setor', '') == getAfter(barnLockPath(farmId, data.barnLockId)).data.get('barnName', ''))
+          )
+          && (
             !getAfter(barnLockPath(farmId, data.barnLockId)).data.keys().hasAny(['blockedUntil'])
             || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil == null
             || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil <= request.time
@@ -427,6 +433,7 @@ service cloud.firestore {
             && canWriteMemberFlockLock(farmId, flockId));
         allow delete: if canDeleteActiveFlock(farmId, flockId)
           || (canManageFlockData(farmId)
+            && canViewFinancials(farmId)
             && legacyCloseTransition(farmId, flockId)
             && existsAfter(archivePath(farmId, flockId))
             && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
