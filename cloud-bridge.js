@@ -711,6 +711,7 @@ const RecordsBridge = {
         : (barnName ? barnRecordLockRef(safeFarmId, barnName) : null);
       const mayNormalizeLegacy = canManageFlockDataInCurrentContext();
       const barnSnapshot = barnRef ? await transaction.get(barnRef) : null;
+      const keepLegacyWritePath = Boolean(!mayNormalizeLegacy && barnName && !flock.barnLockId && !lockSnapshot.exists());
       const shouldClaimBarn = Boolean(barnRef && (mayNormalizeLegacy || flock.barnLockId === barnRef.id));
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
       if (shouldClaimBarn && barn.activeFlockId && barn.activeFlockId !== flockId) {
@@ -737,19 +738,21 @@ const RecordsBridge = {
           });
         }
       }
-      transaction.set(lockRef, {
-        tipo: 'manejo',
-        recordLock: true,
-        lockType: 'flock',
-        flockId,
-        cycleId,
-        status: 'active',
-        lastRecordId: recordRef.id,
-        lastOperation: 'create',
-        revision: revision + 1,
-        updatedAt: serverTimestamp(),
-        updatedBy: user.uid
-      });
+      if (!keepLegacyWritePath) {
+        transaction.set(lockRef, {
+          tipo: 'manejo',
+          recordLock: true,
+          lockType: 'flock',
+          flockId,
+          cycleId,
+          status: 'active',
+          lastRecordId: recordRef.id,
+          lastOperation: 'create',
+          revision: revision + 1,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid
+        });
+      }
       transaction.set(recordRef, cycleRecord);
       return { id: recordRef.id, ...data, flockId, cycleId, createdAt: new Date().toISOString() };
     });
@@ -1059,7 +1062,7 @@ const FlocksBridge = {
       const current = currentSnapshot.data();
       if (isLifecycleMutationBlocked(current)) throw new Error('O lote está em encerramento ou remoção; alterações foram bloqueadas.');
       const cycleLockRef = flockRecordLockRef(safeFarmId, id);
-      const cycleLockSnapshot = profileGuard ? await transaction.get(cycleLockRef) : null;
+      const cycleLockSnapshot = await transaction.get(cycleLockRef);
       if (profileGuard && (cycleLockSnapshot.exists() !== profileGuard.exists
           || Number(cycleLockSnapshot.exists() ? cycleLockSnapshot.data().revision || 0 : 0) !== profileGuard.revision)) {
         throw new Error('Novos lançamentos foram registrados durante a edição. O perfil permaneceu inalterado; atualize o lote.');
@@ -1097,6 +1100,14 @@ const FlocksBridge = {
       else delete safePatch.barnLockId;
       ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
       transaction.update(flockRef, { ...safePatch, updatedAt: serverTimestamp() });
+      if (!cycleLockSnapshot.exists()) {
+        transaction.set(cycleLockRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'flock',
+          flockId: id, cycleId: Number(current.cycleId || 1), status: 'active',
+          revision: 0, lastRecordId: '__initial__', lastOperation: 'create',
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+      }
       refs.forEach((ref, index) => {
         const lock = lockSnapshots[index].exists() ? lockSnapshots[index].data() : {};
         const isDestination = ref.path === newBarnKey;
