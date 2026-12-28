@@ -903,8 +903,12 @@ const FlocksBridge = {
       if (operationId && existing.exists()) return snapshotObject(existing);
       const barnSnapshot = barnRef ? snapshots[1] : null;
       const flockLockSnapshot = snapshots[barnRef ? 2 : 1];
-      if (barnSnapshot?.exists() && isVacancyActive(barnSnapshot.data())) {
-        const blocked = barnSnapshot.data().blockedUntil;
+      const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      if (barn.activeFlockId && barn.activeFlockId !== flockRef.id) {
+        throw new Error('Este galpão já está ocupado pelo lote ' + barn.activeFlockId + '.');
+      }
+      if (isVacancyActive(barn)) {
+        const blocked = barn.blockedUntil;
         const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
         throw new Error('Este galpão ainda está em vazio sanitário até ' + blockedDate.toLocaleDateString('pt-BR') + '.');
       }
@@ -931,13 +935,13 @@ const FlocksBridge = {
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
       if (barnRef) {
-        const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
         transaction.set(barnRef, {
           tipo: 'manejo', recordLock: true, lockType: 'barn',
           barnName: safeText(source.galpao || source.setor),
           revision: Number(barn.revision || 0) + 1,
           blockedUntil: barn.blockedUntil || null,
           blockedByFlockId: barn.blockedByFlockId || null,
+          activeFlockId: flockRef.id,
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
@@ -967,8 +971,13 @@ const FlocksBridge = {
       const newBarnName = safeText(data?.galpao || data?.setor || current.galpao || current.setor);
       for (let index = 0; index < refs.length; index += 1) {
         const snap = lockSnapshots[index];
-        if (refs[index].path === newBarnKey && newBarnKey !== oldBarnKey && snap.exists() && isVacancyActive(snap.data())) {
-          throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
+        if (refs[index].path === newBarnKey && newBarnKey !== oldBarnKey && snap.exists()) {
+          if (snap.data().activeFlockId && snap.data().activeFlockId !== id) {
+            throw new Error('Este galpão já está ocupado por outro lote.');
+          }
+          if (isVacancyActive(snap.data())) {
+            throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
+          }
         }
       }
       const safePatch = { ...data, barnLockId: newBarnRef.id, financiallySanitized: true };
@@ -982,6 +991,9 @@ const FlocksBridge = {
           revision: Number(lock.revision || 0) + 1,
           blockedUntil: lock.blockedUntil || null,
           blockedByFlockId: lock.blockedByFlockId || null,
+          activeFlockId: ref.path === newBarnKey
+            ? id
+            : (lock.activeFlockId === id ? null : (lock.activeFlockId || null)),
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       });
@@ -996,6 +1008,9 @@ const FlocksBridge = {
     const id = safeText(flockId);
     if (!id) throw new Error('Identificador do lote inválido.');
     const user = requireCurrentUser();
+    if (!canViewFinancialsInCurrentContext()) {
+      throw new Error('A exclusão do cadastro exige permissão para consultar todos os lançamentos vinculados, inclusive financeiros.');
+    }
     const flockRef = farmDoc(safeFarmId, 'flocks', id);
     const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
     const lockRef = flockRecordLockRef(safeFarmId, id);
@@ -1036,6 +1051,14 @@ const FlocksBridge = {
         if (closedSnapshot.exists() && closedSnapshot.data().status === 'closed') {
           throw new Error('O lote foi encerrado durante a exclusão e seu histórico foi preservado.');
         }
+        const currentBarnRef = flockSnapshot.data().barnLockId
+          ? farmDoc(safeFarmId, 'flocks', safeText(flockSnapshot.data().barnLockId))
+          : null;
+        const barnSnapshot = currentBarnRef ? await transaction.get(currentBarnRef) : null;
+        if (barnSnapshot?.exists() && barnSnapshot.data().activeFlockId
+            && barnSnapshot.data().activeFlockId !== id) {
+          throw new Error('A ocupação do galpão mudou; atualize o cadastro antes de remover.');
+        }
         const markerRef = lifecycleLockRef(safeFarmId, 'flock_' + id);
         const marker = await transaction.get(markerRef);
         if (marker.exists()) throw new Error('Este cadastro já possui um marcador de exclusão.');
@@ -1048,6 +1071,14 @@ const FlocksBridge = {
           deletedAt: serverTimestamp()
         });
         transaction.delete(flockRef);
+        if (currentBarnRef && barnSnapshot?.exists()) {
+          transaction.update(currentBarnRef, {
+            activeFlockId: null,
+            revision: Number(barnSnapshot.data().revision || 0) + 1,
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
+          });
+        }
         if (lockSnapshot.exists()) {
           const lock = lockSnapshot.data();
           transaction.update(lockRef, {
@@ -1268,6 +1299,9 @@ const FlocksBridge = {
           }, { merge: true });
         }
         const barn = barnSnapshot.exists() ? barnSnapshot.data() : {};
+        if (barn.activeFlockId && barn.activeFlockId !== id) {
+          throw new Error('O galpão está ocupado por outro lote; o fechamento foi cancelado.');
+        }
         const existingUntil = timestampToMillis(barn.blockedUntil);
         const requestedUntil = releaseDate ? releaseDate.getTime() : 0;
         const keepExistingBlock = existingUntil > requestedUntil;
@@ -1277,6 +1311,7 @@ const FlocksBridge = {
           revision: Number(barn.revision || 0) + 1,
           blockedUntil: keepExistingBlock ? barn.blockedUntil : (releaseDate || null),
           blockedByFlockId: keepExistingBlock ? (barn.blockedByFlockId || id) : id,
+          activeFlockId: null,
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
         if (!taskSnapshot.exists() || taskSnapshot.data().status === 'cancelado') {
@@ -1376,12 +1411,15 @@ const FlocksBridge = {
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
       const taskSnapshot = actualBarnRef ? relatedSnapshots[1] : relatedSnapshots[0];
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-      if (actualBarnRef && isVacancyActive(barn) && barn.blockedByFlockId !== id) {
+      if (barn.activeFlockId && barn.activeFlockId !== id) {
+        throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '. Não é possível reabrir este ciclo nele.');
+      }
+      if (actualBarnRef && isVacancyActive(barn)) {
         const blocked = barn.blockedUntil;
         const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
-        throw new Error('O galpão está em vazio sanitário por outro lote até '
+        throw new Error('O galpão permanece em vazio sanitário até '
           + blockedDate.toLocaleDateString('pt-BR')
-          + '. Não é possível reativar este lote nele.');
+          + '. Não é possível reabrir este lote antes da liberação.');
       }
 
       // Todas as leituras da transação terminam antes da primeira escrita.
@@ -1414,8 +1452,9 @@ const FlocksBridge = {
           tipo: 'manejo', recordLock: true, lockType: 'barn',
           barnName: safeText(data.galpao || data.setor),
           revision: Number(barn.revision || 0) + 1,
-          blockedUntil: barn.blockedByFlockId === id ? null : (barn.blockedUntil || null),
-          blockedByFlockId: barn.blockedByFlockId === id ? null : (barn.blockedByFlockId || null),
+          blockedUntil: null,
+          blockedByFlockId: null,
+          activeFlockId: id,
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
