@@ -2139,6 +2139,23 @@ function validTraceDate(value) {
     && date.getUTCDate() === day;
 }
 
+function traceDateText(value) {
+  if (value === null || value === undefined || value === '') return '';
+  let candidate = value;
+  if (candidate && typeof candidate.toDate === 'function') candidate = candidate.toDate();
+  else if (candidate && typeof candidate.toMillis === 'function') candidate = new Date(candidate.toMillis());
+  if (candidate instanceof Date) {
+    return Number.isFinite(candidate.getTime()) ? candidate.toISOString().slice(0, 10) : '';
+  }
+  if (typeof candidate === 'number') {
+    const date = new Date(candidate);
+    return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+  }
+  const text = String(candidate).trim();
+  const isoDate = text.match(/^(\d{4}-\d{2}-\d{2})(?:T.*)?$/);
+  return isoDate ? isoDate[1] : text;
+}
+
 const TraceBridge = {
   async publish(farmId, flock, options = {}) {
     assertCloudReady();
@@ -2150,10 +2167,8 @@ const TraceBridge = {
     if (!/^[A-Za-z0-9_-]{12,64}$/.test(code)) {
       throw new Error('Código público de rastreabilidade inválido.');
     }
-    const startDate = traceText(flock.entrada || flock.dataAlojamento || flock.startDate, '', 10);
-    const endDate = traceText(options.endDate
-      || (flock.closedAt && typeof flock.closedAt.toDate === 'function'
-        ? flock.closedAt.toDate().toISOString().slice(0, 10) : ''), '', 10);
+    const startDate = traceDateText(flock.entrada || flock.dataAlojamento || flock.startDate);
+    const endDate = traceDateText(options.endDate || flock.endDate || flock.closedAt);
     if (!validTraceDate(startDate) || !startDate) throw new Error('A data de entrada do lote é inválida.');
     if (!validTraceDate(endDate)) throw new Error('A data de encerramento do lote é inválida.');
     const profile = ['poedeiras', 'corte'].includes(String(flock.perfil || '').toLowerCase())
