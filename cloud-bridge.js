@@ -944,7 +944,7 @@ const FlocksBridge = {
       const releaseText = safeText(summary.dataLiberacaoGalpao || summary.releaseDate);
       const releaseDate = releaseText ? new Date(releaseText + 'T23:59:59') : null;
       if (releaseDate && !Number.isFinite(releaseDate.getTime())) throw new Error('Data de liberação do galpão inválida.');
-      const { sales, expenses, realizedBalance, ...publicSummary } = summary || {};
+      const { sales, expenses, realizedBalance, linkedRecords: clientLinkedRecords, linkedOperationalRecords: clientOperationalCount, ...publicSummary } = summary || {};
       const operationalSummary = {
         ...publicSummary,
         ...(canStoreFinancialSummary
