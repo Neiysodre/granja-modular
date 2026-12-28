@@ -94,7 +94,8 @@ service cloud.firestore {
       return /databases/$(database)/documents/farms/$(farmId)/flocks/$(flockId);
     }
     function flockLockPath(farmId, flockId) {
-      return /databases/$(database)/documents/farms/$(farmId)/flocks/__flock_lock__$(flockId);
+      let lockId = '__flock_lock__' + flockId;
+      return /databases/$(database)/documents/farms/$(farmId)/flocks/$(lockId);
     }
     function barnLockPath(farmId, barnLockId) {
       return /databases/$(database)/documents/farms/$(farmId)/flocks/$(barnLockId);
@@ -196,7 +197,7 @@ service cloud.firestore {
           && existsAfter(flockPath(farmId, flockId))
           && !(getAfter(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado'])
           && getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') == 'active'
-          && barnAssignmentIsSafe(farmId, flockId, getAfter(flockPath(farmId, flockId)).data));
+          && barnAssignmentIsSafe(farmId, flockId, getAfter(flockPath(farmId, flockId)).data, false));
     }
     function canModifyLinkedRecord(farmId, data) {
       return !hasLinkedFlock(data)
@@ -205,14 +206,18 @@ service cloud.firestore {
         || (!exists(flockPath(farmId, linkedFlockId(data)))
           && !exists(archivePath(farmId, linkedFlockId(data))));
     }
-    function barnAssignmentIsSafe(farmId, flockId, data) {
+    function barnAssignmentIsSafe(farmId, flockId, data, isFlockUpdate) {
       let barnLockId = data.get('barnLockId', '');
+      let galpaoVal = data.get('galpao', '');
+      let setorVal = data.get('setor', '');
       return (!hasBarnAssignment(data) && !data.keys().hasAny(['barnLockId']))
         || (hasBarnAssignment(data)
           && !data.keys().hasAny(['barnLockId'])
           && isLegacyFlock(farmId, flockId))
-        || (hasBarnAssignment(data)
+        || (isFlockUpdate
+          && hasBarnAssignment(data)
           && !data.keys().hasAny(['barnLockId'])
+          && resource != null
           && !resource.data.keys().hasAny(['barnLockId'])
           && resource.data.get('lifecycleStatus', 'active') in ['closing', 'deleting'])
         || (hasBarnAssignment(data)
@@ -220,10 +225,12 @@ service cloud.firestore {
           && barnLockId != ''
           && existsAfter(barnLockPath(farmId, barnLockId))
           && (
-            (data.get('galpao', '') != ''
-              && data.get('galpao', '') == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
-            || (data.get('galpao', '') == ''
-              && data.get('setor', '') == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
+            (galpaoVal is string
+              && galpaoVal != ''
+              && galpaoVal == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
+            || ((!(galpaoVal is string) || galpaoVal == '')
+              && setorVal is string
+              && setorVal == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
           )
           && (
             !getAfter(barnLockPath(farmId, barnLockId)).data.keys().hasAny(['blockedUntil'])
@@ -277,8 +284,8 @@ service cloud.firestore {
     function barnAssignmentNotRemoved(farmId, flockId, data) {
       let oldBarnId = resource.data.get('barnLockId', '');
       let newBarnId = data.get('barnLockId', '');
-      return oldBarnId == ''
-        || (!hasBarnAssignment(resource.data) && oldBarnId == '')
+      return !(oldBarnId is string)
+        || oldBarnId == ''
         || (hasBarnAssignment(data)
           && newBarnId is string
           && newBarnId != ''
@@ -312,7 +319,7 @@ service cloud.firestore {
     function canCreateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
         && validBarnFields(request.resource.data)
-        && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data, false)
         && publicFlockFinanceIsSafe(request.resource.data)
         && managerFlockLockCreateIsValid(flockId);
     }
@@ -320,7 +327,7 @@ service cloud.firestore {
       return canManageFlockData(farmId)
         && validLifecycleTransition(flockId)
         && validBarnFields(request.resource.data)
-        && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data, true)
         && barnAssignmentNotRemoved(farmId, flockId, request.resource.data)
         && (publicFlockFinanceIsSafe(request.resource.data)
           || (isLegacyFlock(farmId, flockId) && legacyFlockFinanceUnchanged()))
@@ -356,9 +363,9 @@ service cloud.firestore {
           && linkedFlockId(getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data)
             == request.resource.data.flockId
           && (
-            getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.tipo == 'manejo'
+            getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.get('tipo', '') == 'manejo'
             || (canViewFinancials(farmId)
-              && getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.tipo != 'manejo')
+              && getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.get('tipo', '') != 'manejo')
           ));
     }
     function canWriteMemberFlockLock(farmId, lockDocId) {
@@ -413,7 +420,7 @@ service cloud.firestore {
             && canViewFinancials(farmId)
             && existsAfter(markerPath)
             && getAfter(markerPath).data.action == 'delete_active_flock'
-            && getAfter(markerPath).data.expectedUpdatedAt == resource.data.updatedAt
+            && getAfter(markerPath).data.expectedUpdatedAt == resource.data.get('updatedAt', null)
             && getAfter(markerPath).data.deletedBy == request.auth.uid)
         );
     }
@@ -422,7 +429,7 @@ service cloud.firestore {
       return (isAdmin() || isFarmOwner(farmId))
         && existsAfter(markerPath)
         && getAfter(markerPath).data.action == 'delete_closed_archive'
-        && getAfter(markerPath).data.expectedUpdatedAt == resource.data.updatedAt
+        && getAfter(markerPath).data.expectedUpdatedAt == resource.data.get('updatedAt', null)
         && getAfter(markerPath).data.deletedBy == request.auth.uid
         && !existsAfter(archivePath(farmId, flockId));
     }
@@ -487,13 +494,13 @@ service cloud.firestore {
     }
     function canCreateRecord(farmId) {
       return canViewFinancials(farmId)
-        || (isFarmMember(farmId) && request.resource.data.tipo == 'manejo');
+        || (isFarmMember(farmId) && request.resource.data.get('tipo', '') == 'manejo');
     }
     function canUpdateRecord(farmId) {
       return canViewFinancials(farmId)
         || (isFarmMember(farmId)
-          && resource.data.tipo == 'manejo'
-          && request.resource.data.tipo == 'manejo');
+          && resource.data.get('tipo', '') == 'manejo'
+          && request.resource.data.get('tipo', '') == 'manejo');
     }
 
     // Super Admin: cada usuário só consulta seu próprio documento; escrita é externa.
@@ -587,7 +594,7 @@ service cloud.firestore {
             && canWriteMemberFlockLock(farmId, flockId));
         allow delete: if canDeleteActiveFlock(farmId, flockId)
           || (canManageFlockData(farmId)
-            && canViewFinancials(farmId)
+            && (canViewFinancials(farmId) || publicFlockFinanceIsSafe(resource.data))
             && legacyCloseTransition(farmId, flockId)
             && existsAfter(archivePath(farmId, flockId))
             && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
@@ -625,10 +632,10 @@ service cloud.firestore {
               && getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') == 'active'
               && existsAfter(flockLockPath(farmId, flockId))
               && getAfter(flockLockPath(farmId, flockId)).data.status == 'active')
-            || (resource.data.status == 'closed'
+            || (resource.data.get('status', '') == 'closed'
               && request.resource.data.status == 'closed'
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['traceCode', 'updatedAt']))
-            || (resource.data.status == 'closed'
+            || (resource.data.get('status', '') == 'closed'
               && request.resource.data.status == 'closed'
               && request.resource.data.get('financiallySanitized', false) == true
               && canViewFinancials(farmId)
@@ -679,7 +686,7 @@ service cloud.firestore {
       match /records/{recordId} {
         allow get: if canViewFinancials(farmId)
           || (isFarmMember(farmId)
-            && (!exists(recordPath(farmId, recordId)) || resource.data.tipo == 'manejo'));
+            && (!exists(recordPath(farmId, recordId)) || resource.data.get('tipo', '') == 'manejo'));
         allow list: if canReadRecord(farmId);
         allow create: if canCreateRecord(farmId)
           && publicRecordPayload(request.resource.data)
@@ -690,7 +697,7 @@ service cloud.firestore {
           && canModifyLinkedRecord(farmId, request.resource.data)
           && recordRevisionWasAdvanced(farmId, recordId, request.resource.data, 'update');
         allow delete: if (canViewFinancials(farmId)
-            || (isFarmMember(farmId) && resource.data.tipo == 'manejo'))
+            || (isFarmMember(farmId) && resource.data.get('tipo', '') == 'manejo'))
           && canModifyLinkedRecord(farmId, resource.data)
           && recordRevisionWasAdvanced(farmId, recordId, resource.data, 'delete');
       }
@@ -763,8 +770,8 @@ service cloud.firestore {
         && data.profile in ['poedeiras', 'corte', 'não informado']
         && data.lineage is string && data.lineage.size() <= 100
         && data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.endDate is string
-        && (data.endDate == '' || data.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && data.get('endDate', '') is string
+        && (data.get('endDate', '') == '' || data.get('endDate', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
         && (data.initialBirds == null || (data.initialBirds is int && data.initialBirds >= 0 && data.initialBirds <= 10000000))
         && (data.currentBirds == null || (data.currentBirds is int && data.currentBirds >= 0 && data.currentBirds <= 10000000))
         && data.status is string && data.status.size() <= 40
