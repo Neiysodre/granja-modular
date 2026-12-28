@@ -45,3 +45,20 @@ jobs:
           fs.writeFileSync('/tmp/index-classic-scope.js', chunks.join('\n;\n'));
           NODE
           node --check /tmp/index-classic-scope.js
+      - name: Parse the Lote 4 payload with the runtime cancellation fix
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const zlib = require('node:zlib');
+          let source = zlib.gunzipSync(Buffer.from(fs.readFileSync('lot4-ui.payload.b64', 'utf8').trim(), 'base64')).toString('utf8');
+          const exportNeedle = 'editRecord,saveEditedRecord,cancelEditRecord,deleteRecord,addFlock,closeFlock,deleteFlock,';
+          const anchor = '  const Lot4 = {';
+          if (!source.includes(exportNeedle) || !source.includes(anchor)) throw new Error('Lote 4 patch anchors not found');
+          if (/function\s+cancelEditRecord\s*\(/.test(source)) throw new Error('Unexpected pre-existing cancelEditRecord implementation');
+          const cancelEditFunction = '  function cancelEditRecord() {\n    state.editRecordId = null;\n    GM.renderApp();\n  }\n';
+          source = source.replace(anchor, cancelEditFunction + anchor);
+          if (!source.includes('function cancelEditRecord()')) throw new Error('cancelEditRecord injection failed');
+          fs.writeFileSync('/tmp/lot4-runtime-module.js', source);
+          NODE
+          node --check /tmp/lot4-runtime-module.js
