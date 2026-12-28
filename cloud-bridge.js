@@ -1936,40 +1936,59 @@ const RelayBridge = {
   }
 };
 
+function traceText(value, fallback = '', maxLength = 120) {
+  return safeText(value, fallback)
+    .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+    .slice(0, maxLength);
+}
+
+function validTraceDate(value) {
+  return !value || /^\\d{4}-\\d{2}-\\d{2}$/.test(String(value));
+}
+
 const TraceBridge = {
   async publish(farmId, flock, options = {}) {
     assertCloudReady();
-    assertFarmId(farmId);
+    const safeFarmId = assertFarmId(farmId);
     if (!flock || !flock.id) throw new Error('Lote inválido para publicação.');
-    const code = safeText(options.code || flock.traceCode)
+    const code = traceText(options.code || flock.traceCode)
       || Array.from(crypto.getRandomValues(new Uint8Array(12)))
         .map((value) => value.toString(16).padStart(2, '0')).join('');
     if (!/^[A-Za-z0-9_-]{12,64}$/.test(code)) {
       throw new Error('Código público de rastreabilidade inválido.');
     }
+    const startDate = traceText(flock.entrada || flock.dataAlojamento || flock.startDate, '', 10);
+    const endDate = traceText(options.endDate
+      || (flock.closedAt && typeof flock.closedAt.toDate === 'function'
+        ? flock.closedAt.toDate().toISOString().slice(0, 10) : ''), '', 10);
+    if (!validTraceDate(startDate) || !startDate) throw new Error('A data de entrada do lote é inválida.');
+    if (!validTraceDate(endDate)) throw new Error('A data de encerramento do lote é inválida.');
+    const profile = ['poedeiras', 'corte'].includes(String(flock.perfil || '').toLowerCase())
+      ? String(flock.perfil).toLowerCase() : 'não informado';
+    const status = traceText(flock.status, 'informado pelo produtor', 40);
     const publicData = {
       code,
-      farmId,
-      farmName: safeText(options.farmName, 'Granja participante'),
-      flockName: safeText(flock.nome, 'Lote sem nome'),
-      profile: safeText(flock.perfil),
-      lineage: safeText(flock.linhagem),
-      startDate: safeText(flock.entrada),
-      endDate: safeText(options.endDate || (flock.closedAt && typeof flock.closedAt.toDate === 'function' ? flock.closedAt.toDate().toISOString().slice(0, 10) : '')),
-      initialBirds: Number.isFinite(Number(flock.avesIniciais)) ? Number(flock.avesIniciais) : null,
-      currentBirds: Number.isFinite(Number(flock.avesAtuais)) ? Number(flock.avesAtuais) : null,
-      status: safeText(flock.status, 'informado pelo produtor'),
-      publicNotes: safeText(options.publicNotes).slice(0, 500),
+      farmId: safeFarmId,
+      farmName: traceText(options.farmName, 'Granja participante', 100),
+      flockName: traceText(flock.nome, 'Lote sem nome', 100),
+      profile,
+      lineage: traceText(flock.linhagem, '', 100),
+      startDate,
+      endDate,
+      initialBirds: Number.isSafeInteger(Number(flock.avesIniciais)) && Number(flock.avesIniciais) >= 0
+        ? Number(flock.avesIniciais) : null,
+      currentBirds: Number.isSafeInteger(Number(flock.avesAtuais)) && Number(flock.avesAtuais) >= 0
+        ? Number(flock.avesAtuais) : null,
+      status,
+      publicNotes: traceText(options.publicNotes, '', 500),
       published: true,
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
-    if (!publicData.startDate) throw new Error('O lote precisa ter data de entrada.');
-    await setDoc(doc(db, 'public_trace', code), {
-      ...publicData,
-      createdAt: serverTimestamp()
-    }, { merge: true });
-    const collectionName = safeText(flock.status).toLowerCase() === 'closed' ? 'closed_flocks' : 'flocks';
-    await updateDoc(farmDoc(farmId, collectionName, safeText(flock.id)), {
+    // setDoc sem merge elimina campos antigos/adicionais potencialmente gravados no documento público.
+    await setDoc(doc(db, 'public_trace', code), publicData);
+    const collectionName = isClosedFlockStatus(flock.status) ? 'closed_flocks' : 'flocks';
+    await updateDoc(farmDoc(safeFarmId, collectionName, safeText(flock.id)), {
       traceCode: code,
       updatedAt: serverTimestamp()
     });
@@ -1978,12 +1997,30 @@ const TraceBridge = {
 
   async get(code) {
     assertCloudReady();
-    const safeCode = safeText(code);
-    if (!/^[A-Za-z0-9_-]{12,64}$/.test(safeCode)) throw new Error('Código de rastreabilidade inválido.');
+    const safeCode = traceText(code, '', 64);
+    if (!/^[A-Za-z0-9_-]{12,64}$/.test(safeCode)) {
+      throw new Error('Código de rastreabilidade inválido.');
+    }
     const snapshot = await getDoc(doc(db, 'public_trace', safeCode));
-    const data = snapshotObject(snapshot);
-    if (!data || data.published !== true) throw new Error('Registro público não encontrado ou indisponível.');
-    return data;
+    const raw = snapshotObject(snapshot);
+    if (!raw || raw.published !== true || raw.code !== safeCode) {
+      throw new Error('Registro público não encontrado ou indisponível.');
+    }
+    // Nunca entrega o documento cru do Firestore ao componente de rastreabilidade.
+    return {
+      code: safeCode,
+      farmName: traceText(raw.farmName, 'Granja participante', 100),
+      flockName: traceText(raw.flockName, 'Lote sem nome', 100),
+      profile: traceText(raw.profile, '', 40),
+      lineage: traceText(raw.lineage, '', 100),
+      startDate: validTraceDate(raw.startDate) ? raw.startDate : '',
+      endDate: validTraceDate(raw.endDate) ? raw.endDate : '',
+      initialBirds: Number.isSafeInteger(raw.initialBirds) && raw.initialBirds >= 0 ? raw.initialBirds : null,
+      currentBirds: Number.isSafeInteger(raw.currentBirds) && raw.currentBirds >= 0 ? raw.currentBirds : null,
+      status: traceText(raw.status, '', 40),
+      publicNotes: traceText(raw.publicNotes, '', 500),
+      published: true
+    };
   }
 };
 
