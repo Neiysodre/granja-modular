@@ -111,19 +111,6 @@ service cloud.firestore {
     function recordPath(farmId, recordId) {
       return /databases/$(database)/documents/farms/$(farmId)/records/$(recordId);
     }
-    function lotLifecycleMigrationPath(farmId) {
-      return /databases/$(database)/documents/farms/$(farmId)/settings/lot_lifecycle_migration;
-    }
-    function lotLifecycleMigrationReady(farmId) {
-      // Granjas criadas desde 28/12/2026 começam sem snapshots/locks legados.
-      // Granjas anteriores só liberam galpões após o marcador escrito pelo script.
-      return (exists(farmPath(farmId))
-          && get(farmPath(farmId)).data.get('createdAt', timestamp.date(1970, 1, 1))
-            >= timestamp.date(2026, 12, 28))
-        || (exists(lotLifecycleMigrationPath(farmId))
-          && get(lotLifecycleMigrationPath(farmId)).data.get('status', '') == 'complete'
-          && get(lotLifecycleMigrationPath(farmId)).data.get('version', 0) == 1);
-    }
     function linkedFlockId(data) {
       let flockId = data.get('flockId', '');
       let loteId = data.get('loteId', '');
@@ -165,8 +152,8 @@ service cloud.firestore {
       let flock = get(flockPath(farmId, flockId)).data;
       let barnLockId = flock.get('barnLockId', '');
       return !hasBarnAssignment(flock)
-        || (lotLifecycleMigrationReady(farmId)
-          && barnLockId is string
+        || (isLegacyFlock(farmId, flockId) && !flock.keys().hasAny(['barnLockId']))
+        || (barnLockId is string
           && barnLockId != ''
           && exists(barnLockPath(farmId, barnLockId))
           && (
@@ -186,6 +173,13 @@ service cloud.firestore {
         && data.get('totalCost', null) == null
         && data.get('custoAquisicao', null) == null;
     }
+    function legacyFlockFinanceUnchanged() {
+      return request.resource.data.get('sales', null) == resource.data.get('sales', null)
+        && request.resource.data.get('expenses', null) == resource.data.get('expenses', null)
+        && request.resource.data.get('realizedBalance', null) == resource.data.get('realizedBalance', null)
+        && request.resource.data.get('totalCost', null) == resource.data.get('totalCost', null)
+        && request.resource.data.get('custoAquisicao', null) == resource.data.get('custoAquisicao', null);
+    }
     function publicArchiveFinanceIsSafe(data) {
       return data.get('sales', null) == null
         && data.get('expenses', null) == null
@@ -194,9 +188,15 @@ service cloud.firestore {
         && data.get('custoAquisicao', null) == null;
     }
     function canCreateLinkedRecord(farmId, data) {
+      let flockId = linkedFlockId(data);
       return !hasLinkedFlock(data)
-        || (flockIsOpen(farmId, linkedFlockId(data))
-          && barnIsAvailable(farmId, linkedFlockId(data)));
+        || (flockIsOpen(farmId, flockId)
+          && barnIsAvailable(farmId, flockId))
+        || (!exists(flockPath(farmId, flockId))
+          && existsAfter(flockPath(farmId, flockId))
+          && !(getAfter(flockPath(farmId, flockId)).data.get('status', 'active') in ['closed', 'encerrado'])
+          && getAfter(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') == 'active'
+          && barnAssignmentIsSafe(farmId, flockId, getAfter(flockPath(farmId, flockId)).data));
     }
     function canModifyLinkedRecord(farmId, data) {
       return !hasLinkedFlock(data)
@@ -209,7 +209,9 @@ service cloud.firestore {
       let barnLockId = data.get('barnLockId', '');
       return (!hasBarnAssignment(data) && !data.keys().hasAny(['barnLockId']))
         || (hasBarnAssignment(data)
-          && lotLifecycleMigrationReady(farmId)
+          && !data.keys().hasAny(['barnLockId'])
+          && isLegacyFlock(farmId, flockId))
+        || (hasBarnAssignment(data)
           && barnLockId is string
           && barnLockId != ''
           && existsAfter(barnLockPath(farmId, barnLockId))
@@ -271,7 +273,8 @@ service cloud.firestore {
     function barnAssignmentNotRemoved(farmId, flockId, data) {
       let oldBarnId = resource.data.get('barnLockId', '');
       let newBarnId = data.get('barnLockId', '');
-      return (!hasBarnAssignment(resource.data) && oldBarnId == '')
+      return oldBarnId == ''
+        || (!hasBarnAssignment(resource.data) && oldBarnId == '')
         || (hasBarnAssignment(data)
           && newBarnId is string
           && newBarnId != ''
@@ -315,7 +318,8 @@ service cloud.firestore {
         && validBarnFields(request.resource.data)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
         && barnAssignmentNotRemoved(farmId, flockId, request.resource.data)
-        && publicFlockFinanceIsSafe(request.resource.data)
+        && (publicFlockFinanceIsSafe(request.resource.data)
+          || (isLegacyFlock(farmId, flockId) && legacyFlockFinanceUnchanged()))
         && managerFlockLockUpdateIsValid(flockId);
     }
 
