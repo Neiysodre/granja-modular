@@ -1930,7 +1930,8 @@ const FlocksBridge = {
           + (flock.status === 'reaberto' ? '__cycle_' + Number(flock.cycleId || 1) : '');
         const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', financeId);
         let sanitized = { ...flock };
-        await runTransaction(db, async (transaction) => {
+        try {
+          await runTransaction(db, async (transaction) => {
           const currentSnapshot = await transaction.get(archiveRef);
           if (!currentSnapshot.exists()) return;
           const current = currentSnapshot.data();
@@ -1983,7 +1984,12 @@ const FlocksBridge = {
             custoAquisicao: null,
             financiallySanitized: true
           };
-        });
+          });
+        } catch (error) {
+          // A falha na limpeza de um arquivo não pode impedir a abertura da granja.
+          console.warn('[Granja Modular] Limpeza financeira sob demanda falhou para o lote ' + flock.id + ':', error);
+          sanitized = { id: flock.id, ...flock };
+        }
         return sanitized;
       }));
     }
