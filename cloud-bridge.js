@@ -1511,11 +1511,9 @@ const FlocksBridge = {
     const mayReadFinancials = includeFinancials === true
       || (includeFinancials === null && canViewFinancialsInCurrentContext());
     const base = collection(db, 'farms', safeFarmId, 'closed_flocks');
-    const result = await getDocs(query(
-      base,
-      ...(mayReadFinancials ? [] : [where('financiallySanitized', '==', true)]),
-      orderBy('closedAt', 'desc')
-    ));
+    // O documento operacional inteiro é seguro após a migração pré-deploy;
+    // manter a consulta antiga (somente orderBy) preserva a compatibilidade da main.
+    const result = await getDocs(query(base, orderBy('closedAt', 'desc')));
     let flocks = docsArray(result);
     if (!flocks.length) return flocks;
 
