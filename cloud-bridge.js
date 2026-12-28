@@ -1676,6 +1676,14 @@ const FlocksBridge = {
       if (activeSnapshot.exists()) throw new Error('Já existe um ciclo ativo para este lote.');
       const data = closedSnapshot.data();
       if (data.status === 'reaberto') throw new Error('Este lote já foi reaberto.');
+      const financeKeys = ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'];
+      const hasLegacyFinance = financeKeys.some((key) => data[key] !== undefined && data[key] !== null);
+      const mayMigrateFinance = canViewFinancialsInCurrentContext();
+      if (hasLegacyFinance && !mayMigrateFinance) {
+        throw new Error('Este arquivo ainda contém dados financeiros antigos. Entre como proprietário/administrador uma vez para a migração automática antes de reabri-lo.');
+      }
+      const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
+      const financeSnapshot = hasLegacyFinance ? await transaction.get(financeRef) : null;
       const currentCycleId = Number(data.cycleId || 1);
       reopenedCycleId = currentCycleId;
       // Reabrir desfaz o encerramento do mesmo grupo; não cria novo ciclo nem zera idade/aves.
@@ -1720,6 +1728,16 @@ const FlocksBridge = {
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
       const taskSnapshot = actualBarnRef ? relatedSnapshots[1] : relatedSnapshots[0];
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      const financeExisting = financeSnapshot?.exists() ? financeSnapshot.data() : {};
+      const financePatch = {};
+      if (hasLegacyFinance && mayMigrateFinance) {
+        financeKeys.forEach((key) => {
+          if ((financeExisting[key] === undefined || financeExisting[key] === null)
+              && data[key] !== undefined && data[key] !== null) {
+            financePatch[key] = data[key];
+          }
+        });
+      }
       if (actualBarnRef && barn.activeFlockId && barn.activeFlockId !== id) {
         throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '. Não é possível reabrir este ciclo nele.');
       }
@@ -1736,6 +1754,15 @@ const FlocksBridge = {
 
       // Todas as leituras da transação terminam antes da primeira escrita.
       transaction.set(activeRef, restoredData);
+      if (Object.keys(financePatch).length) {
+        transaction.set(financeRef, {
+          ...financePatch,
+          flockId: id,
+          cycleId: currentCycleId,
+          updatedAt: financeExisting.updatedAt || data.closedAt || data.updatedAt || serverTimestamp(),
+          updatedBy: financeExisting.updatedBy || user.uid
+        }, { merge: true });
+      }
       transaction.update(closedRef, {
         status: 'reaberto',
         reopenedAt: serverTimestamp(),
