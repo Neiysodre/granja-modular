@@ -133,6 +133,13 @@ service cloud.firestore {
         || get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.blockedUntil <= request.time
         || get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.get('blockedByFlockId', '') == flockId;
     }
+    function publicFlockFinanceIsSafe(data) {
+      return data.get('sales', null) == null
+        && data.get('expenses', null) == null
+        && data.get('realizedBalance', null) == null
+        && data.get('totalCost', null) == null
+        && data.get('custoAquisicao', null) == null;
+    }
     function publicArchiveFinanceIsSafe(data) {
       return data.get('sales', null) == null
         && data.get('expenses', null) == null
@@ -173,12 +180,14 @@ service cloud.firestore {
     }
     function canCreateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
-        && barnAssignmentIsSafe(farmId, flockId, request.resource.data);
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
+        && publicFlockFinanceIsSafe(request.resource.data);
     }
     function canUpdateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
         && validLifecycleTransition(flockId)
-        && barnAssignmentIsSafe(farmId, flockId, request.resource.data);
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
+        && publicFlockFinanceIsSafe(request.resource.data);
     }
 
     function memberFlockLockShape(flockId) {
@@ -475,8 +484,11 @@ service cloud.firestore {
         allow read: if canViewFinancials(farmId);
         allow create, update: if canManageFlockData(farmId)
           && canViewFinancials(farmId)
-          && existsAfter(archivePath(farmId, flockId))
-          && getAfter(archivePath(farmId, flockId)).data.status == 'closed';
+          && (
+            existsAfter(flockPath(farmId, flockId))
+            || (existsAfter(archivePath(farmId, flockId))
+              && getAfter(archivePath(farmId, flockId)).data.status == 'closed')
+          );
         allow delete: if archiveDeleteMarkerExists(farmId, flockId)
           || (canManageFlockData(farmId)
             && legacyCloseTransition(farmId, flockId)
