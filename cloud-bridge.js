@@ -518,14 +518,16 @@ const SensorBridge = {
 };
 
 function flockRecordLockRef(farmId, flockId) {
-  return farmDoc(farmId, 'records', '__flock_lock__' + safeText(flockId));
+  // Locks vivem em flocks: membros podem consultar IDs de lote inexistentes sem
+  // depender de resource.data.tipo, e a regra da coleção já protege as escritas.
+  return farmDoc(farmId, 'flocks', '__flock_lock__' + safeText(flockId));
 }
 
 function barnRecordLockRef(farmId, barnName) {
   const normalized = safeText(barnName).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
   if (!normalized) return null;
   const encoded = Array.from(normalized).map((char) => char.codePointAt(0).toString(16)).join('-');
-  return farmDoc(farmId, 'records', '__barn_lock__' + encoded);
+  return farmDoc(farmId, 'flocks', '__barn_lock__' + encoded);
 }
 
 function recordFlockId(record) {
