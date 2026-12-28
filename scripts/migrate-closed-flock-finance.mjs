@@ -131,8 +131,6 @@ async function main() {
       const result = await migrateActiveFlock(flockDocument.ref);
       if (result === 'migrated-with-finance') activeLotsWithFinance += 1;
     }
-
-
   }
 
   process.stdout.write([
