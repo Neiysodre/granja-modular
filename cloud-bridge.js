@@ -1011,11 +1011,6 @@ const FlocksBridge = {
           const archivedData = {
             ...currentFlock,
             ...operationalSummary,
-            ...(canStoreFinancialSummary ? {
-              sales: Number(sales || 0),
-              expenses: Number(expenses || 0),
-              realizedBalance: Number(realizedBalance || 0)
-            } : {}),
             originalId: id,
             closureHistory: history.slice(-20),
             status: 'closed',
@@ -1203,7 +1198,13 @@ const FlocksBridge = {
         || activeContext?.member?.role === 'owner'
         || activeContext?.member?.canViewFinancials === true
       ));
-    if (!mayReadFinancials || !flocks.length) return flocks;
+    if (!mayReadFinancials || !flocks.length) {
+      return flocks.map((flock) => {
+        const safeFlock = { ...flock };
+        ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => { delete safeFlock[key]; });
+        return safeFlock;
+      });
+    }
     const settled = await Promise.all(flocks.map(async (flock) => {
       const finance = await getDoc(farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)));
       return { flock, finance: snapshotObject(finance) || {} };
