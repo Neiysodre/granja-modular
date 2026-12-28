@@ -931,6 +931,9 @@ const FlocksBridge = {
       };
       transaction.set(flockRef, flock);
       const flockLock = flockLockSnapshot.exists() ? flockLockSnapshot.data() : {};
+      if (flockLockSnapshot.exists() && flockLock.status !== 'active') {
+        throw new Error('O identificador deste lote possui um ciclo encerrado. Gere um novo cadastro para preservar o histórico.');
+      }
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: flockRef.id, cycleId: 1, status: 'active',
