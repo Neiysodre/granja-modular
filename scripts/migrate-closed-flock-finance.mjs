@@ -118,13 +118,14 @@ async function migrateArchive(archiveRef) {
       }, { merge: true });
     }
 
-    if (!sanitized) {
+    if (!sanitized || (barnRef && !archive.barnLockId)) {
       transaction.update(archiveRef, {
         sales: null,
         expenses: null,
         realizedBalance: null,
         totalCost: null,
         custoAquisicao: null,
+        ...(barnRef ? { barnLockId: barnRef.id } : {}),
         financiallySanitized: true,
         financialSanitizedAt: FieldValue.serverTimestamp(),
         updatedAt: archive.updatedAt || FieldValue.serverTimestamp()
@@ -197,15 +198,17 @@ async function migrateActiveFlock(flockRef) {
       }, { merge: true });
     }
 
-    if (!sanitized) {
+    if (!sanitized || (barnRef && !flock.barnLockId)) {
       transaction.update(flockRef, {
         sales: null,
         expenses: null,
         realizedBalance: null,
         totalCost: null,
         custoAquisicao: null,
+        ...(barnRef ? { barnLockId: barnRef.id } : {}),
         financiallySanitized: true,
         financialSanitizedAt: FieldValue.serverTimestamp(),
+        // A data original do lote é preservada para não simular atividade atual.
         updatedAt: flock.updatedAt || FieldValue.serverTimestamp()
       });
     }
