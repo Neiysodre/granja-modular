@@ -518,16 +518,61 @@ const SensorBridge = {
 };
 
 function flockRecordLockRef(farmId, flockId) {
-  // Locks vivem em flocks: membros podem consultar IDs de lote inexistentes sem
-  // depender de resource.data.tipo, e a regra da coleção já protege as escritas.
-  return farmDoc(farmId, 'flocks', '__flock_lock__' + safeText(flockId));
+  return farmDoc(farmId, 'records', '__flock_lock__' + safeText(flockId));
+}
+
+function flockDeleteLockRef(farmId, flockId) {
+  return farmDoc(farmId, 'records', '__flock_delete__' + safeText(flockId));
+}
+
+function archiveDeleteLockRef(farmId, flockId) {
+  return farmDoc(farmId, 'records', '__archive_delete__' + safeText(flockId));
+}
+
+function normalizeBarnLockName(value) {
+  return safeText(value)
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR')
+    .replace(/[^a-z0-9_-]/g, '_');
 }
 
 function barnRecordLockRef(farmId, barnName) {
-  const normalized = safeText(barnName).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
-  if (!normalized) return null;
-  const encoded = Array.from(normalized).map((char) => char.codePointAt(0).toString(16)).join('-');
-  return farmDoc(farmId, 'flocks', '__barn_lock__' + encoded);
+  const normalized = normalizeBarnLockName(barnName);
+  if (!normalized || normalized.length > 100) return null;
+  return farmDoc(farmId, 'flocks', '__barn_lock__' + normalized);
+}
+
+function isVacancyActive(lockData) {
+  if (!lockData?.blockedUntil) return false;
+  const value = lockData.blockedUntil instanceof Date
+    ? lockData.blockedUntil.getTime()
+    : timestampToMillis(lockData.blockedUntil);
+  return value > Date.now();
+}
+
+function isClosedFlockStatus(value) {
+  return ['closed', 'encerrado'].includes(String(value || '').trim().toLowerCase());
+}
+
+function isLifecycleMutationBlocked(flock) {
+  return isClosedFlockStatus(flock?.status)
+    || ['closing', 'deleting'].includes(String(flock?.lifecycleStatus || '').toLowerCase());
+}
+
+function canViewFinancialsInCurrentContext() {
+  return activeContext?.isAdmin === true
+    || activeContext?.member?.role === 'owner'
+    || activeContext?.member?.canViewFinancials === true
+    || Boolean(activeContext?.user?.uid
+      && activeContext?.farm?.ownerId === activeContext.user.uid);
+}
+
+function canManageFlockDataInCurrentContext() {
+  return activeContext?.isAdmin === true
+    || activeContext?.member?.role === 'operator'
+    || Boolean(activeContext?.user?.uid
+      && activeContext?.farm?.ownerId === activeContext.user.uid);
 }
 
 function recordFlockId(record) {
@@ -600,32 +645,25 @@ const RecordsBridge = {
     const safeFarmId = assertFarmId(farmId);
     const mayReadFinancials = canViewFinancials === true
       || isAdmin === true
-      || (canViewFinancials === null && isAdmin === null && (
-        activeContext?.isAdmin === true
-        || activeContext?.member?.role === 'owner'
-        || activeContext?.member?.canViewFinancials === true
-      ));
+      || (canViewFinancials === null && isAdmin === null && canViewFinancialsInCurrentContext());
     const lockRef = flockRecordLockRef(safeFarmId, id);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const lockBefore = await getDoc(lockRef);
       const revision = Number(lockBefore.exists() ? lockBefore.data().revision || 0 : 0);
-      const lockAfter = await getDoc(lockRef);
-      const revisionAfter = Number(lockAfter.exists() ? lockAfter.data().revision || 0 : 0);
-      if (revision !== revisionAfter) continue;
-      const flockCycle = Number(lockAfter.exists()
-        ? lockAfter.data().cycleId || 1
-        : 1);
       const flockSnapshot = await getDoc(farmDoc(safeFarmId, 'flocks', id));
       const flock = snapshotObject(flockSnapshot) || {};
+      const cycleId = Number(lockBefore.exists()
+        ? lockBefore.data().cycleId || flock.cycleId || 1
+        : flock.cycleId || 1);
       const records = await queryRecordsForFlock(safeFarmId, id, mayReadFinancials);
       const currentRecords = records.filter((record) => {
-        if (record.cycleId !== undefined && record.cycleId !== null) return String(record.cycleId) === String(flockCycle);
+        if (record.cycleId !== undefined && record.cycleId !== null) return String(record.cycleId) === String(cycleId);
         const since = timestampToMillis(flock.cycleStartedAt);
         return !since || timestampToMillis(record.createdAt) >= since;
       });
       const lockFinal = await getDoc(lockRef);
       if (Number(lockFinal.exists() ? lockFinal.data().revision || 0 : 0) !== revision) continue;
-      return { records: currentRecords, revision, cycleId: flockCycle, flockUpdatedAt: flock.updatedAt || null };
+      return { records: currentRecords, revision, cycleId, flockUpdatedAt: flock.updatedAt || null };
     }
     throw new Error('Os lançamentos deste lote estão sendo atualizados. Tente novamente.');
   },
@@ -634,67 +672,67 @@ const RecordsBridge = {
     assertCloudReady();
     if (!data || !safeText(data.tipo)) throw new Error('Registro precisa informar o tipo.');
     const user = requireCurrentUser();
-    const id = recordFlockId(data);
+    const safeFarmId = assertFarmId(farmId);
+    const flockId = recordFlockId(data);
     const recordId = operationDocumentId('op_', data.idempotencyKey);
-    const base = collection(db, 'farms', assertFarmId(farmId), 'records');
+    const base = collection(db, 'farms', safeFarmId, 'records');
     const recordRef = recordId ? doc(base, recordId) : doc(base);
     const record = {
       ...data,
-      ...(id ? { flockId: id } : {}),
-      farmId: assertFarmId(farmId),
+      ...(flockId ? { flockId } : {}),
+      farmId: safeFarmId,
       createdBy: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
     delete record.idempotencyKey;
 
-    if (!id) {
-      if (recordId) {
-        // A chave de operação torna o ID determinístico; setDoc é idempotente e evita
-        // uma leitura GET de documento inexistente que as regras de records podem negar.
-        await setDoc(recordRef, record);
-        return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
+    if (!flockId) {
+      if (!recordId) {
+        const created = await addDoc(base, record);
+        return { id: created.id, ...data, createdAt: new Date().toISOString() };
       }
-      const ref = await addDoc(base, record);
-      return { id: ref.id, ...data, createdAt: new Date().toISOString() };
+      return runTransaction(db, async (transaction) => {
+        const previous = await transaction.get(recordRef);
+        if (previous.exists()) return snapshotObject(previous);
+        transaction.set(recordRef, record);
+        return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
+      });
     }
 
-    const flockRef = farmDoc(farmId, 'flocks', id);
-    const lockRef = flockRecordLockRef(farmId, id);
+    const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
+    const lockRef = flockRecordLockRef(safeFarmId, flockId);
     return runTransaction(db, async (transaction) => {
-      const [flockSnapshot, lockSnapshot] = await Promise.all([
-        transaction.get(flockRef),
-        transaction.get(lockRef)
-      ]);
+      const reads = [transaction.get(flockRef), transaction.get(lockRef)];
+      if (recordId) reads.push(transaction.get(recordRef));
+      const snapshots = await Promise.all(reads);
+      const flockSnapshot = snapshots[0];
+      const lockSnapshot = snapshots[1];
+      const existingRecord = recordId ? snapshots[2] : null;
+      if (existingRecord?.exists()) return snapshotObject(existingRecord);
       if (!flockSnapshot.exists()) throw new Error('O lote não está ativo; novos lançamentos foram bloqueados.');
       const flock = flockSnapshot.data();
-      if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())) {
-        throw new Error('O lote está encerrado; novos lançamentos foram bloqueados.');
+      if (isLifecycleMutationBlocked(flock)) {
+        throw new Error('O lote está encerrado ou em processo de encerramento; novos lançamentos foram bloqueados.');
       }
       const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
       if (lock.status === 'closed') throw new Error('O ciclo deste lote foi encerrado.');
       const cycleId = Number(lock.cycleId || flock.cycleId || 1);
       const revision = Number(lock.revision || 0);
       const cycleRecord = { ...record, cycleId };
-      // A regra atual permite que membros gravem registros de manejo, mas reserva
-      // a escrita em flocks ao proprietário, operador ou administrador. Membros
-      // comuns preservam a gravação do registro sem tentar alterar o lock protegido.
-      if (canManageFlockDataInCurrentContext()) {
-        transaction.set(lockRef, {
-          tipo: 'manejo',
-          recordLock: true,
-          lockType: 'flock',
-          flockId: id,
-          cycleId,
-          status: 'active',
-          revision: revision + 1,
-          updatedAt: serverTimestamp(),
-          updatedBy: user.uid
-        });
-      }
-      // O ID determinístico evita duplicatas sem precisar ler um registro inexistente.
+      transaction.set(lockRef, {
+        tipo: 'manejo',
+        recordLock: true,
+        lockType: 'flock',
+        flockId,
+        cycleId,
+        status: 'active',
+        revision: revision + 1,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid
+      });
       transaction.set(recordRef, cycleRecord);
-      return { id: recordRef.id, ...data, flockId: id, cycleId, createdAt: new Date().toISOString() };
+      return { id: recordRef.id, ...data, flockId, cycleId, createdAt: new Date().toISOString() };
     });
   },
 
@@ -718,13 +756,20 @@ const RecordsBridge = {
         transaction.update(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
         return true;
       }
+
       const flockRef = farmDoc(safeFarmId, 'flocks', currentFlockId);
+      const closedRef = farmDoc(safeFarmId, 'closed_flocks', currentFlockId);
       const lockRef = flockRecordLockRef(safeFarmId, currentFlockId);
-      const [flockSnapshot, lockSnapshot] = await Promise.all([
+      const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
         transaction.get(flockRef),
+        transaction.get(closedRef),
         transaction.get(lockRef)
       ]);
-      if (!flockSnapshot.exists()) throw new Error('O lote deste lançamento não está ativo.');
+      if (!flockSnapshot.exists()) {
+        if (closedSnapshot.exists()) throw new Error('O histórico de um lote encerrado é imutável.');
+        transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        return true;
+      }
       const flock = flockSnapshot.data();
       const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
       const currentCycleId = Number(lock.cycleId || flock.cycleId || 1);
@@ -732,20 +777,18 @@ const RecordsBridge = {
       const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
       const legacyRecordIsCurrent = recordCycleId === null
         && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
-      if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())
+      if (isLifecycleMutationBlocked(flock)
           || lock.status === 'closed'
           || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
       }
       transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
-      if (canManageFlockDataInCurrentContext()) {
-        transaction.set(lockRef, {
-          tipo: 'manejo', recordLock: true, lockType: 'flock',
-          flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
-          revision: Number(lock.revision || 0) + 1,
-          updatedAt: serverTimestamp(), updatedBy: user.uid
-        });
-      }
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
       return true;
     });
   },
@@ -759,12 +802,15 @@ const RecordsBridge = {
       const recordSnapshot = await transaction.get(ref);
       if (!recordSnapshot.exists()) return true;
       const current = recordSnapshot.data();
-      if (current.recordLock === true) throw new Error('Registro técnico interno não pode ser excluído pela tela de lançamentos.');
+      if (current.recordLock === true) {
+        throw new Error('Registro técnico interno não pode ser excluído pela tela de lançamentos.');
+      }
       const flockId = recordFlockId(current);
       if (!flockId) {
         transaction.delete(ref);
         return true;
       }
+
       const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
       const closedRef = farmDoc(safeFarmId, 'closed_flocks', flockId);
       const lockRef = flockRecordLockRef(safeFarmId, flockId);
@@ -775,9 +821,8 @@ const RecordsBridge = {
       ]);
       if (!flockSnapshot.exists()) {
         if (closedSnapshot.exists()) {
-          throw new Error('O histórico de um lote encerrado é preservado e não pode ser excluído por esta tela.');
+          throw new Error('O histórico de um lote encerrado é preservado e não pode ser excluído.');
         }
-        // Cadastro do lote já foi removido: permite apenas limpar o lançamento órfão.
         transaction.delete(ref);
         return true;
       }
@@ -788,20 +833,18 @@ const RecordsBridge = {
       const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
       const legacyRecordIsCurrent = recordCycleId === null
         && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
-      if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())
+      if (isLifecycleMutationBlocked(flock)
           || lock.status === 'closed'
           || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser excluído.');
       }
       transaction.delete(ref);
-      if (canManageFlockDataInCurrentContext()) {
-        transaction.set(lockRef, {
-          tipo: 'manejo', recordLock: true, lockType: 'flock',
-          flockId, cycleId: currentCycleId, status: 'active',
-          revision: Number(lock.revision || 0) + 1,
-          updatedAt: serverTimestamp(), updatedBy: user.uid
-        });
-      }
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId, cycleId: currentCycleId, status: 'active',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
       return true;
     });
   }
