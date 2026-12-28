@@ -145,6 +145,10 @@ service cloud.firestore {
             !get(barnLockPath(farmId, barnLockId)).data.keys().hasAny(['blockedUntil'])
             || get(barnLockPath(farmId, barnLockId)).data.blockedUntil == null
             || get(barnLockPath(farmId, barnLockId)).data.blockedUntil <= request.time
+          )
+          && (
+            get(barnLockPath(farmId, barnLockId)).data.get('activeFlockId', '') == ''
+            || get(barnLockPath(farmId, barnLockId)).data.get('activeFlockId', '') == flockId
           ));
     }
     function publicFlockFinanceIsSafe(data) {
@@ -190,6 +194,10 @@ service cloud.firestore {
             !getAfter(barnLockPath(farmId, barnLockId)).data.keys().hasAny(['blockedUntil'])
             || getAfter(barnLockPath(farmId, barnLockId)).data.blockedUntil == null
             || getAfter(barnLockPath(farmId, barnLockId)).data.blockedUntil <= request.time
+          )
+          && (
+            getAfter(barnLockPath(farmId, barnLockId)).data.get('activeFlockId', '') == ''
+            || getAfter(barnLockPath(farmId, barnLockId)).data.get('activeFlockId', '') == flockId
           ));
     }
     function isFlockLockDocument(flockId) {
@@ -346,6 +354,7 @@ service cloud.firestore {
             && existsAfter(flockLockPath(farmId, flockId))
             && getAfter(flockLockPath(farmId, flockId)).data.status == 'closed')
           || (resource.data.get('lifecycleStatus', '') == 'deleting'
+            && canViewFinancials(farmId)
             && existsAfter(markerPath)
             && getAfter(markerPath).data.action == 'delete_active_flock'
             && getAfter(markerPath).data.expectedUpdatedAt == resource.data.updatedAt
