@@ -141,9 +141,9 @@ service cloud.firestore {
         && !(get(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting']);
     }
     function isLegacyFlock(farmId, flockId) {
-      // Documentos da main recebem barnLockId pela migração, mas não lifecycleStatus.
-      // Assim os lançamentos antigos continuam compatíveis somente enquanto o lote
-      // permanecer legado/ativo e não existir um lock de ciclo do cliente novo.
+      // Lotes anteriores podem não ter lifecycleStatus, barnLockId ou lock de ciclo.
+      // Eles continuam compatíveis enquanto ativos; o app normaliza os metadados no
+      // primeiro uso por proprietário/operador, sem exigir migração administrativa prévia.
       return flockIsOpen(farmId, flockId)
         && !get(flockPath(farmId, flockId)).data.keys().hasAny(['lifecycleStatus'])
         && !exists(flockLockPath(farmId, flockId));
@@ -598,8 +598,8 @@ service cloud.firestore {
         allow create, update, delete: if canManageFlockData(farmId);
       }
       match /closed_flocks/{flockId} {
-        // Arquivos antigos são migrados antes deste ruleset; custos/vendas permanecem
-        // apenas em closed_flock_finance, que tem leitura financeira separada.
+        // Arquivos antigos são normalizados sob demanda por proprietário/administrador;
+        // valores financeiros permanecem em closed_flock_finance, com leitura protegida.
         allow read: if isAdmin() || isFarmMember(farmId);
         allow create: if canManageFlockData(farmId)
           && request.resource.data.status == 'closed'
