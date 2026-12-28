@@ -1094,7 +1094,7 @@ const FlocksBridge = {
     const activeRef = farmDoc(safeFarmId, 'flocks', id);
     const flockLockRef = flockRecordLockRef(safeFarmId, id);
     const user = requireCurrentUser();
-    return runTransaction(db, async (transaction) => {
+    const reopened = await runTransaction(db, async (transaction) => {
       const [closedSnapshot, activeSnapshot, flockLockSnapshot] = await Promise.all([
         transaction.get(closedRef),
         transaction.get(activeRef),
@@ -1177,6 +1177,39 @@ const FlocksBridge = {
       }
       return { id, ...restored, status: 'ativo', cycleId: currentCycleId, reopenedAt: nowDate.toISOString() };
     });
+
+    // Tarefas legadas (IDs aleatórios) são canceladas fora da transação principal,
+    // em lotes limitados. A tarefa determinística do ciclo já foi cancelada atomicamente.
+    let sanitationCancellationWarning = null;
+    try {
+      const taskSnapshot = await getDocs(query(
+        collection(db, 'farms', safeFarmId, 'sanitary'),
+        where('flockId', '==', id)
+      ));
+      const deterministicTaskId = 'void_' + id + '_' + currentCycleId;
+      const pendingLegacy = taskSnapshot.docs.filter((snapshot) => {
+        const task = snapshot.data();
+        return snapshot.id !== deterministicTaskId
+          && task.type === 'vazio_sanitario'
+          && task.status === 'pendente'
+          && (task.cycleId === undefined || Number(task.cycleId) === currentCycleId);
+      });
+      for (let offset = 0; offset < pendingLegacy.length; offset += 400) {
+        const batch = writeBatch(db);
+        pendingLegacy.slice(offset, offset + 400).forEach((snapshot) => {
+          batch.update(snapshot.ref, {
+            status: 'cancelado',
+            cancelledAt: serverTimestamp(),
+            cancelledReason: 'Encerramento desfeito; o ciclo original foi reativado.',
+            updatedAt: serverTimestamp()
+          });
+        });
+        await batch.commit();
+      }
+    } catch (error) {
+      sanitationCancellationWarning = safeText(error?.message || 'Não foi possível cancelar todas as tarefas sanitárias antigas.');
+    }
+    return { ...reopened, sanitationCancellationWarning };
   },
 
   async removeClosed(farmId, flockId) {
