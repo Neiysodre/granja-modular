@@ -903,11 +903,12 @@ const FlocksBridge = {
       collection(db, 'farms', safeFarmId, 'flocks'),
       orderBy('createdAt', 'desc')
     ));
-    const flocks = docsArray(result).filter((flock) =>
+    let flocks = docsArray(result).filter((flock) =>
       !String(flock.id || '').startsWith('__barn_lock__')
       && !String(flock.id || '').startsWith('__flock_lock__')
     );
     const mayReadFinancials = canViewFinancialsInCurrentContext();
+    const mayNormalizeLegacyFinance = mayReadFinancials && canManageFlockDataInCurrentContext();
     if (!mayReadFinancials || !flocks.length) {
       return flocks.map((flock) => {
         const safeFlock = { ...flock };
@@ -916,6 +917,66 @@ const FlocksBridge = {
         });
         return safeFlock;
       });
+    }
+
+    if (mayNormalizeLegacyFinance) {
+      const financeKeys = ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'];
+      flocks = await Promise.all(flocks.map(async (flock) => {
+        const hasLegacyFinance = financeKeys.some((key) =>
+          flock[key] !== undefined && flock[key] !== null
+        );
+        if (!hasLegacyFinance || flock.financiallySanitized === true) return flock;
+        const currentRef = farmDoc(safeFarmId, 'flocks', safeText(flock.id));
+        const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.id));
+        try {
+          await runTransaction(db, async (transaction) => {
+            const [currentSnapshot, financeSnapshot] = await Promise.all([
+              transaction.get(currentRef), transaction.get(financeRef)
+            ]);
+            if (!currentSnapshot.exists()) return;
+            const current = currentSnapshot.data();
+            const existing = financeSnapshot.exists() ? financeSnapshot.data() : {};
+            const moved = {};
+            financeKeys.forEach((key) => {
+              if (!Object.prototype.hasOwnProperty.call(existing, key)
+                  && current[key] !== undefined && current[key] !== null) {
+                moved[key] = current[key];
+              }
+            });
+            if (Object.keys(moved).length) {
+              transaction.set(financeRef, {
+                ...moved,
+                flockId: safeText(current.id || flock.id),
+                cycleId: Number(current.cycleId || 1),
+                updatedAt: existing.updatedAt || current.updatedAt || serverTimestamp(),
+                updatedBy: existing.updatedBy || activeContext?.user?.uid || requireCurrentUser().uid
+              }, { merge: true });
+            }
+            transaction.update(currentRef, {
+              sales: null,
+              expenses: null,
+              realizedBalance: null,
+              totalCost: null,
+              custoAquisicao: null,
+              financiallySanitized: true,
+              financialSanitizedAt: serverTimestamp(),
+              updatedAt: current.updatedAt || serverTimestamp()
+            });
+          });
+          return {
+            ...flock,
+            sales: null,
+            expenses: null,
+            realizedBalance: null,
+            totalCost: null,
+            custoAquisicao: null,
+            financiallySanitized: true
+          };
+        } catch (error) {
+          console.warn('[Granja Modular] Migração financeira sob demanda falhou para o lote ' + flock.id + ':', error);
+          return flock;
+        }
+      }));
     }
 
     const settled = await Promise.all(flocks.map(async (flock) => {
