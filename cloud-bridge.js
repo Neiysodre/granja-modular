@@ -887,6 +887,8 @@ const FlocksBridge = {
       }
       const flock = {
         ...source,
+        barnLockId: barnRef.id,
+        lifecycleStatus: 'active',
         farmId: safeFarmId,
         createdBy: user.uid,
         createdAt: serverTimestamp(),
@@ -926,6 +928,7 @@ const FlocksBridge = {
       const currentSnapshot = await transaction.get(flockRef);
       if (!currentSnapshot.exists()) throw new Error('Lote não encontrado.');
       const current = currentSnapshot.data();
+      if (isLifecycleMutationBlocked(current)) throw new Error('O lote está em encerramento ou remoção; alterações foram bloqueadas.');
       const newBarnRef = barnRecordLockRef(safeFarmId, data?.galpao || data?.setor || current.galpao || current.setor);
       if (!newBarnRef) throw new Error('Informe o galpão ou setor deste lote.');
       const oldBarnRef = barnRecordLockRef(safeFarmId, current.galpao || current.setor);
@@ -941,7 +944,7 @@ const FlocksBridge = {
           throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
         }
       }
-      const safePatch = { ...data };
+      const safePatch = { ...data, barnLockId: newBarnRef.id };
       ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
       transaction.update(flockRef, { ...safePatch, updatedAt: serverTimestamp() });
       refs.forEach((ref, index) => {
@@ -1303,8 +1306,8 @@ const FlocksBridge = {
         'observacaoEncerramento','vazioSanitarioDias','dataLiberacaoGalpao',
         'releaseDate','durationDays','mortality','birdsDiscarded','birdsSold',
         'eggsGood','eggsBroken','eggsDirty','productionKg','sales','expenses',
-        'realizedBalance','linkedRecords','avesVivasFinal','viabilidadeFinalPct',
-        'summaryBasis','recordsRevision'
+        'realizedBalance','custoAquisicao','totalCost','linkedRecords','avesVivasFinal','viabilidadeFinalPct',
+        'summaryBasis','recordsRevision','lifecycleStatus'
       ].forEach((key) => { delete restored[key]; });
       restored.cycleId = currentCycleId;
       const nowDate = new Date();
@@ -1317,7 +1320,11 @@ const FlocksBridge = {
         updatedAt: serverTimestamp()
       };
       const lock = flockLockSnapshot.exists() ? flockLockSnapshot.data() : {};
-      const actualBarnRef = barnRecordLockRef(safeFarmId, data.galpao || data.setor);
+      const actualBarnRef = data.barnLockId
+        ? farmDoc(safeFarmId, 'flocks', safeText(data.barnLockId))
+        : barnRecordLockRef(safeFarmId, data.galpao || data.setor);
+      if (!actualBarnRef) throw new Error('Este lote arquivado não possui galpão/setor. Corrija o cadastro antes de reabri-lo.');
+      restoredData.barnLockId = actualBarnRef.id;
       const vacancyTaskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + currentCycleId);
       const refs = actualBarnRef ? [actualBarnRef, vacancyTaskRef] : [vacancyTaskRef];
       const relatedSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
