@@ -1019,9 +1019,6 @@ const FlocksBridge = {
     if (!canViewFinancialsInCurrentContext()) {
       throw new Error('A exclusão do cadastro exige permissão para consultar todos os lançamentos vinculados, inclusive financeiros.');
     }
-    if (!canViewFinancialsInCurrentContext()) {
-      throw new Error('A exclusão do cadastro exige permissão para consultar todos os lançamentos vinculados, inclusive financeiros.');
-    }
     const flockRef = farmDoc(safeFarmId, 'flocks', id);
     const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
     const lockRef = flockRecordLockRef(safeFarmId, id);
