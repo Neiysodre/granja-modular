@@ -835,8 +835,8 @@ const RecordsBridge = {
         ));
         const shouldRepairBarn = Boolean(mayNormalizeLegacy && barnRef && canNormalizeBarnAssignment && (
           !barnSnapshot?.exists()
-          || safeText(barn.barnName) !== assignedBarnName
-          || safeText(barn.activeFlockId) !== flockId
+          || barn.barnName !== assignedBarnName
+          || barn.activeFlockId !== flockId
         ));
 
         if (shouldNormalizeFlock) {
