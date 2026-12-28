@@ -1544,7 +1544,9 @@ const FlocksBridge = {
       flocks = await Promise.all(flocks.map(async (flock) => {
         if (flock.financiallySanitized === true) return flock;
         const archiveRef = farmDoc(safeFarmId, 'closed_flocks', safeText(flock.id));
-        const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id));
+        const financeId = String(flock.originalId || flock.id)
+          + (flock.status === 'reaberto' ? '__cycle_' + Number(flock.cycleId || 1) : '');
+        const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', financeId);
         let sanitized = { ...flock };
         await runTransaction(db, async (transaction) => {
           const currentSnapshot = await transaction.get(archiveRef);
@@ -1554,9 +1556,12 @@ const FlocksBridge = {
             sanitized = { id: flock.id, ...current };
             return;
           }
+          const financeSnapshot = await transaction.get(financeRef);
+          const existingFinance = financeSnapshot.exists() ? financeSnapshot.data() : {};
           const finance = {};
           ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => {
-            if (Object.prototype.hasOwnProperty.call(current, key)
+            if ((existingFinance[key] === undefined || existingFinance[key] === null)
+                && Object.prototype.hasOwnProperty.call(current, key)
                 && current[key] !== undefined && current[key] !== null) {
               finance[key] = current[key];
             }
@@ -1566,8 +1571,10 @@ const FlocksBridge = {
               ...finance,
               flockId: safeText(current.originalId || current.id || flock.id),
               cycleId: Number(current.cycleId || 1),
-              updatedAt: serverTimestamp(),
-              updatedBy: activeContext?.user?.uid || requireCurrentUser().uid
+              // Preserve source-cycle chronology; migration time must not make old
+              // finance appear newer than reopenedAt in the active-lot UI.
+              updatedAt: existingFinance.updatedAt || current.closedAt || current.updatedAt || serverTimestamp(),
+              updatedBy: existingFinance.updatedBy || activeContext?.user?.uid || requireCurrentUser().uid
             }, { merge: true });
           }
           transaction.update(archiveRef, {
@@ -1578,7 +1585,7 @@ const FlocksBridge = {
             custoAquisicao: null,
             financiallySanitized: true,
             financialSanitizedAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
+            updatedAt: current.updatedAt || serverTimestamp()
           });
           sanitized = {
             id: flock.id,
