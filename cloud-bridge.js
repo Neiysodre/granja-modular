@@ -599,6 +599,24 @@ function recordCycleMatches(record, flock, cycleId) {
   return !startedAt || timestampToMillis(record.createdAt) >= startedAt;
 }
 
+function recordClosureVersion(record) {
+  const fields = [
+    'tipo', 'data', 'date', 'evento', 'categoria',
+    'ovosColetados', 'ovosBons', 'ovosQuebrados', 'ovosSujos',
+    'mortalidade', 'mortalidadeAves',
+    'avesDescartadas', 'qtdAvesDescartadas', 'descarteAves',
+    'avesVendidas', 'qtdAvesVendidas', 'quantidadeAvesVendidas',
+    'racaoKg', 'pesoMedioG', 'pesoMedioKg', 'avesAvaliadas',
+    'uniformidadePct', 'pesoProduzidoKg', 'valor'
+  ];
+  return {
+    id: String(record.id),
+    createdAt: timestampToMillis(record.createdAt),
+    updatedAt: timestampToMillis(record.updatedAt),
+    fields: fields.map((key) => record[key] ?? null)
+  };
+}
+
 function isVacancyActive(lockData) {
   if (!lockData?.blockedUntil) return false;
   const value = lockData.blockedUntil instanceof Date
@@ -1090,12 +1108,16 @@ const FlocksBridge = {
           throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
         }
       }
-      const safePatch = {
-        ...data,
+      const safePatch = { ...data };
+      [
+        'status', 'lifecycleStatus', 'lifecycleChangedAt', 'lifecycleChangedBy',
+        'lifecycleOperationId', 'cycleId', 'barnLockId'
+      ].forEach((key) => { delete safePatch[key]; });
+      Object.assign(safePatch, {
         lifecycleStatus: 'active',
         cycleId: Number(current.cycleId || 1),
         financiallySanitized: true
-      };
+      });
       if (newBarnRef) safePatch.barnLockId = newBarnRef.id;
       else delete safePatch.barnLockId;
       ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
@@ -1244,6 +1266,7 @@ const FlocksBridge = {
     const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
     const flockLockRef = flockRecordLockRef(safeFarmId, id);
     const canStoreFinancialSummary = canViewFinancialsInCurrentContext();
+    const closeOperationToken = operationDocumentId('close_', summary.closureId || String(Date.now()));
 
     // Primeiro fecha a porta do ciclo. As regras também rejeitam clientes antigos
     // que não conhecem revision/lifecycleStatus a partir desta gravação.
@@ -1258,8 +1281,9 @@ const FlocksBridge = {
         throw new Error('Lote não encontrado ou já removido.');
       }
       const flock = sourceSnapshot.data();
-      if (isClosedFlockStatus(flock.status) || flock.lifecycleStatus === 'deleting') {
-        throw new Error('O lote já foi encerrado ou está sendo removido.');
+      if (isClosedFlockStatus(flock.status)
+          || ['closing', 'deleting'].includes(String(flock.lifecycleStatus || '').toLowerCase())) {
+        throw new Error('O lote já está em outra operação de ciclo de vida. Atualize a tela antes de tentar novamente.');
       }
       if (summary.flockUpdatedAt
           && timestampToMillis(summary.flockUpdatedAt) !== timestampToMillis(flock.updatedAt)) {
@@ -1281,11 +1305,12 @@ const FlocksBridge = {
       }
       transaction.update(sourceRef, {
         lifecycleStatus: 'closing',
+        lifecycleOperationId: closeOperationToken,
         lifecycleChangedAt: serverTimestamp(),
         lifecycleChangedBy: user.uid,
         updatedAt: serverTimestamp()
       });
-      return { cycleId, revision };
+      return { cycleId, revision, operationToken: closeOperationToken };
     });
     if (staged.alreadyClosed) return { alreadyClosed: true };
 
@@ -1293,8 +1318,10 @@ const FlocksBridge = {
       // A consulta acontece depois do gate; lançamentos legados gravados antes dele
       // aparecem aqui, e regras novas impedem novas gravações durante o fechamento.
       const stagedFlockSnapshot = await getDoc(sourceRef);
-      if (!stagedFlockSnapshot.exists() || stagedFlockSnapshot.data().lifecycleStatus !== 'closing') {
-        throw new Error('O lote saiu do estado de fechamento; atualize a tela.');
+      if (!stagedFlockSnapshot.exists()
+          || stagedFlockSnapshot.data().lifecycleStatus !== 'closing'
+          || stagedFlockSnapshot.data().lifecycleOperationId !== closeOperationToken) {
+        throw new Error('O lote saiu deste processo de fechamento; atualize a tela.');
       }
       const flock = stagedFlockSnapshot.data();
       const cycleId = staged.cycleId;
@@ -1304,7 +1331,15 @@ const FlocksBridge = {
       if (Array.isArray(summary.recordIds)) {
         const expectedIds = [...new Set(summary.recordIds.map(String))].sort();
         if (JSON.stringify(currentIds) !== JSON.stringify(expectedIds)) {
-          throw new Error('Houve um lançamento novo ou alterado durante a confirmação. Atualize os indicadores antes de encerrar.');
+          throw new Error('Houve um lançamento novo ou removido durante a confirmação. Atualize os indicadores antes de encerrar.');
+        }
+      }
+      if (Array.isArray(summary.recordVersions)) {
+        const expectedVersions = [...summary.recordVersions].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const currentVersions = currentRows.map(recordClosureVersion)
+          .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        if (JSON.stringify(currentVersions) !== JSON.stringify(expectedVersions)) {
+          throw new Error('Um lançamento foi alterado durante a confirmação, inclusive por uma versão antiga do aplicativo. Atualize o Raio-X e tente novamente.');
         }
       }
 
@@ -1320,7 +1355,7 @@ const FlocksBridge = {
         throw new Error('Data de liberação do galpão inválida.');
       }
       const {
-        sales, expenses, realizedBalance, recordIds,
+        sales, expenses, realizedBalance, recordIds, recordVersions, closureId,
         linkedRecords: clientLinkedRecords, linkedOperationalRecords: clientOperationalCount,
         ...publicSummary
       } = summary || {};
@@ -1347,8 +1382,9 @@ const FlocksBridge = {
         const barnSnapshot = barnRef ? finalSnapshots[4] : null;
         if (!sourceSnapshot.exists()) throw new Error('O lote já foi encerrado por outra sessão.');
         const currentFlock = sourceSnapshot.data();
-        if (currentFlock.lifecycleStatus !== 'closing') {
-          throw new Error('O lote deixou de estar bloqueado para fechamento.');
+        if (currentFlock.lifecycleStatus !== 'closing'
+            || currentFlock.lifecycleOperationId !== closeOperationToken) {
+          throw new Error('O lote deixou de pertencer a este processo de fechamento.');
         }
         if (timestampToMillis(currentFlock.updatedAt) !== timestampToMillis(flock.updatedAt)) {
           throw new Error('O cadastro do lote foi alterado durante o fechamento. Atualize e tente novamente.');
@@ -1391,6 +1427,7 @@ const FlocksBridge = {
           totalCost: sourceTotalCost,
           custoAquisicao: sourceAcquisition,
           lifecycleStatus: sourceLifecycleStatus,
+          lifecycleOperationId: sourceLifecycleOperationId,
           ...publicFlockData
         } = currentFlock;
         const archivedData = {
@@ -1478,7 +1515,9 @@ const FlocksBridge = {
       // Não deixa lote preso em "closing" quando a validação final falha.
       await runTransaction(db, async (transaction) => {
         const current = await transaction.get(sourceRef);
-        if (current.exists() && current.data().lifecycleStatus === 'closing') {
+        if (current.exists()
+            && current.data().lifecycleStatus === 'closing'
+            && current.data().lifecycleOperationId === closeOperationToken) {
           transaction.update(sourceRef, {
             lifecycleStatus: 'active',
             lifecycleChangedAt: serverTimestamp(),
