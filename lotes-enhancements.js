@@ -33,6 +33,21 @@ function install(){
  const sumKeys=(rows,keys)=>rows.reduce((s,r)=>s+keys.reduce((a,k)=>a+Math.max(0,n(r[k])??0),0),0);
  const ui=st.loteUI||(st.loteUI={tab:'ativos',query:'',profile:st.profile||'todos',editId:null,modalId:null});
  let loteCharts=[];
+ let activeSubmitOperation=null;
+ const rawDataInsert=S.DataService.insert.bind(S.DataService);
+ S.DataService.insert=async function(table,data){
+  const enriched=table==='records'&&activeSubmitOperation&&!data?.idempotencyKey
+   ?Object.assign({},data,{idempotencyKey:activeSubmitOperation})
+   :data;
+  return rawDataInsert(table,enriched);
+ };
+ document.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!form||form.tagName!=='FORM')return;
+  const key=operationId(form);
+  activeSubmitOperation=key;
+  queueMicrotask(()=>{if(activeSubmitOperation===key)activeSubmitOperation=null;});
+ },true);
  const busyForms=new WeakSet();
  const operationId=form=>{if(!form.dataset.gmOperationId){const seed=globalThis.crypto?.randomUUID?.()||('gm'+Date.now().toString(36)+Math.random().toString(36).slice(2));form.dataset.gmOperationId=String(seed).replace(/[^A-Za-z0-9_-]/g,'').slice(0,80);}return form.dataset.gmOperationId;};
  const guardForm=fn=>async function(...args){const form=args.find(x=>x&&x.elements&&typeof x.querySelectorAll==='function');if(!form)return fn.apply(this,args);if(busyForms.has(form))return;busyForms.add(form);const buttons=[...form.querySelectorAll('button[type="submit"],button:not([type])')];buttons.forEach(button=>{button.disabled=true;});try{return await fn.apply(this,args);}finally{busyForms.delete(form);buttons.forEach(button=>{button.disabled=false;});}};
