@@ -1602,7 +1602,11 @@ const FlocksBridge = {
           const currentSnapshot = await transaction.get(archiveRef);
           if (!currentSnapshot.exists()) return;
           const current = currentSnapshot.data();
-          if (current.financiallySanitized === true) {
+          const financeKeys = ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'];
+          const hasNoLegacyFinance = financeKeys.every((key) =>
+            current[key] === null || current[key] === undefined
+          );
+          if (current.financiallySanitized === true && hasNoLegacyFinance) {
             sanitized = { id: flock.id, ...current };
             return;
           }
