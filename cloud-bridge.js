@@ -1735,12 +1735,16 @@ const FlocksBridge = {
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
       const financeExisting = financeSnapshot?.exists() ? financeSnapshot.data() : {};
       const baseFinanceExisting = baseFinanceSnapshot?.exists() ? baseFinanceSnapshot.data() : {};
+      const baseFinanceIsNewer = timestampToMillis(baseFinanceExisting.updatedAt)
+        > timestampToMillis(financeExisting.updatedAt);
       const financePatch = {};
       if (mayMigrateFinance) {
         financeKeys.forEach((key) => {
-          if (financeExisting[key] !== undefined && financeExisting[key] !== null) return;
-          if (baseFinanceExisting[key] !== undefined && baseFinanceExisting[key] !== null) {
-            financePatch[key] = baseFinanceExisting[key];
+          const latestStored = baseFinanceIsNewer ? baseFinanceExisting[key] : financeExisting[key];
+          if (latestStored !== undefined && latestStored !== null) {
+            if (baseFinanceIsNewer || financeExisting[key] === undefined || financeExisting[key] === null) {
+              financePatch[key] = latestStored;
+            }
           } else if (data[key] !== undefined && data[key] !== null) {
             financePatch[key] = data[key];
           }
