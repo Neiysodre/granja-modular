@@ -534,6 +534,23 @@ function recordFlockId(record) {
   return safeText(record?.flockId || record?.loteId || record?.lote_id || record?.flock_id);
 }
 
+async function queryRecordsForFlock(farmId, flockId, canViewFinancials) {
+  const base = collection(db, 'farms', assertFarmId(farmId), 'records');
+  const fields = ['flockId', 'loteId', 'lote_id', 'flock_id'];
+  const snapshots = await Promise.all(fields.map((field) => {
+    const constraints = [where(field, '==', safeText(flockId))];
+    if (!canViewFinancials) constraints.push(where('tipo', '==', 'manejo'));
+    return getDocs(query(base, ...constraints));
+  }));
+  const unique = new Map();
+  snapshots.forEach((snapshot) => {
+    docsArray(snapshot).forEach((record) => {
+      if (record.recordLock !== true) unique.set(String(record.id), record);
+    });
+  });
+  return [...unique.values()];
+}
+
 function recordCycleMatches(record, flock, cycleId) {
   if (record.recordLock === true) return false;
   if (String(recordFlockId(record)) === '') return false;
@@ -579,33 +596,26 @@ const RecordsBridge = {
         || activeContext?.member?.role === 'owner'
         || activeContext?.member?.canViewFinancials === true
       ));
-    const base = collection(db, 'farms', safeFarmId, 'records');
     const lockRef = flockRecordLockRef(safeFarmId, id);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const lockBefore = await getDoc(lockRef);
       const revision = Number(lockBefore.exists() ? lockBefore.data().revision || 0 : 0);
-      const rows = mayReadFinancials
-        ? await getDocs(base)
-        : await getDocs(query(base, where('tipo', '==', 'manejo')));
       const lockAfter = await getDoc(lockRef);
       const revisionAfter = Number(lockAfter.exists() ? lockAfter.data().revision || 0 : 0);
       if (revision !== revisionAfter) continue;
       const flockCycle = Number(lockAfter.exists()
         ? lockAfter.data().cycleId || 1
         : 1);
-      const records = docsArray(rows).filter((record) =>
-        record.recordLock !== true
-        && recordFlockId(record) === id
-        && recordCycleMatches(record, { cycleStartedAt: null }, flockCycle)
-      );
-      // For legacy rows without cycleId, the active flock's cycle boundary is used by the caller.
       const flockSnapshot = await getDoc(farmDoc(safeFarmId, 'flocks', id));
       const flock = snapshotObject(flockSnapshot) || {};
+      const records = await queryRecordsForFlock(safeFarmId, id, mayReadFinancials);
       const currentRecords = records.filter((record) => {
         if (record.cycleId !== undefined && record.cycleId !== null) return String(record.cycleId) === String(flockCycle);
         const since = timestampToMillis(flock.cycleStartedAt);
         return !since || timestampToMillis(record.createdAt) >= since;
       });
+      const lockFinal = await getDoc(lockRef);
+      if (Number(lockFinal.exists() ? lockFinal.data().revision || 0 : 0) !== revision) continue;
       return { records: currentRecords, revision, cycleId: flockCycle, flockUpdatedAt: flock.updatedAt || null };
     }
     throw new Error('Os lançamentos deste lote estão sendo atualizados. Tente novamente.');
@@ -904,11 +914,6 @@ const FlocksBridge = {
     const canStoreFinancialSummary = activeContext?.isAdmin === true
       || activeContext?.member?.role === 'owner'
       || activeContext?.member?.canViewFinancials === true;
-    const recordsCollection = collection(db, 'farms', safeFarmId, 'records');
-    const recordsQuery = canStoreFinancialSummary
-      ? recordsCollection
-      : query(recordsCollection, where('tipo', '==', 'manejo'));
-
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const sourceBefore = await getDoc(sourceRef);
       if (!sourceBefore.exists()) {
@@ -929,12 +934,8 @@ const FlocksBridge = {
       const cycleId = Number(cycleLockBefore.exists()
         ? cycleLockBefore.data().cycleId || flock.cycleId || 1
         : flock.cycleId || 1);
-      const rowsSnapshot = await getDocs(recordsQuery);
-      const currentRows = docsArray(rowsSnapshot).filter((record) =>
-        record.recordLock !== true
-        && recordFlockId(record) === id
-        && recordCycleMatches(record, flock, cycleId)
-      );
+      const currentRows = (await queryRecordsForFlock(safeFarmId, id, canStoreFinancialSummary))
+        .filter((record) => recordCycleMatches(record, flock, cycleId));
       const taskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + cycleId);
       const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
       const barnRef = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
@@ -945,7 +946,9 @@ const FlocksBridge = {
       const { sales, expenses, realizedBalance, ...publicSummary } = summary || {};
       const operationalSummary = {
         ...publicSummary,
-        linkedRecords: currentRows.length,
+        ...(canStoreFinancialSummary
+          ? { linkedRecords: currentRows.length, linkedRecordsScope: 'todos' }
+          : { linkedOperationalRecords: currentRows.length, linkedRecordsScope: 'manejo_visivel' }),
         recordsRevision: expectedRevision,
         cycleId,
         summaryBasis: 'snapshot Firestore validado pela revisão dos lançamentos do ciclo'
