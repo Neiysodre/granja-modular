@@ -1050,7 +1050,7 @@ const FlocksBridge = {
               updatedAt: serverTimestamp(), updatedBy: user.uid
             });
           }
-          if (!taskSnapshot.exists()) {
+          if (!taskSnapshot.exists() || taskSnapshot.data().status === 'cancelado') {
             taskPayload = {
               type: 'vazio_sanitario',
               title: 'Vazio sanitário · ' + safeText(currentFlock.nome || currentFlock.codigo || id),
@@ -1090,11 +1090,6 @@ const FlocksBridge = {
     const activeRef = farmDoc(safeFarmId, 'flocks', id);
     const flockLockRef = flockRecordLockRef(safeFarmId, id);
     const user = requireCurrentUser();
-    const sanitaryCollection = collection(db, 'farms', safeFarmId, 'sanitary');
-    const taskQuery = query(sanitaryCollection, where('flockId', '==', id));
-    const existingTasks = await getDocs(taskQuery);
-    const taskRefs = existingTasks.docs.map((snapshot) => snapshot.ref);
-
     return runTransaction(db, async (transaction) => {
       const [closedSnapshot, activeSnapshot, flockLockSnapshot] = await Promise.all([
         transaction.get(closedRef),
@@ -1128,11 +1123,11 @@ const FlocksBridge = {
       };
       const lock = flockLockSnapshot.exists() ? flockLockSnapshot.data() : {};
       const actualBarnRef = barnRecordLockRef(safeFarmId, data.galpao || data.setor);
-      const refs = [...taskRefs];
-      if (actualBarnRef) refs.unshift(actualBarnRef);
+      const vacancyTaskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + currentCycleId);
+      const refs = actualBarnRef ? [actualBarnRef, vacancyTaskRef] : [vacancyTaskRef];
       const relatedSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
-      const taskSnapshots = actualBarnRef ? relatedSnapshots.slice(1) : relatedSnapshots;
+      const taskSnapshot = actualBarnRef ? relatedSnapshots[1] : relatedSnapshots[0];
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
       if (actualBarnRef && isVacancyActive(barn) && barn.blockedByFlockId !== id) {
         const blocked = barn.blockedUntil;
@@ -1166,19 +1161,16 @@ const FlocksBridge = {
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
-      taskSnapshots.forEach((taskSnapshot, index) => {
-        if (taskSnapshot.exists()
-            && taskSnapshot.data().type === 'vazio_sanitario'
-            && taskSnapshot.data().status === 'pendente'
-            && (taskSnapshot.data().cycleId === undefined || Number(taskSnapshot.data().cycleId) === currentCycleId)) {
-          transaction.update(refs[index + (actualBarnRef ? 1 : 0)], {
-            status: 'cancelado',
-            cancelledAt: serverTimestamp(),
-            cancelledReason: 'Encerramento desfeito; o ciclo original foi reativado.',
-            updatedAt: serverTimestamp()
-          });
-        }
-      });
+      if (taskSnapshot.exists()
+          && taskSnapshot.data().type === 'vazio_sanitario'
+          && taskSnapshot.data().status === 'pendente') {
+        transaction.update(vacancyTaskRef, {
+          status: 'cancelado',
+          cancelledAt: serverTimestamp(),
+          cancelledReason: 'Encerramento desfeito; o ciclo original foi reativado.',
+          updatedAt: serverTimestamp()
+        });
+      }
       return { id, ...restored, status: 'ativo', cycleId: currentCycleId, reopenedAt: nowDate.toISOString() };
     });
   },
