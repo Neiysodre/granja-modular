@@ -15,9 +15,9 @@ function install(){
  const dateLabel=v=>dt(v)?.toLocaleDateString('pt-BR')||'—',norm=v=>String(v||'').trim().toLocaleLowerCase('pt-BR');
  const id=f=>String(f?.id??''),closed=f=>['closed','encerrado'].includes(String(f?.status||'').toLowerCase()),active=f=>!closed(f);
  const profile=f=>String(f?.perfil||st.profile||'poedeiras').toLowerCase()==='corte'?'corte':'poedeiras';
- const canManageFlockData=()=>st.isAdmin===true||st.member?.role==='owner'||st.member?.role==='operator';
- const canDeleteClosedFlock=()=>st.isAdmin===true||st.member?.role==='owner';
- const financeAllowed=()=>st.isAdmin===true||st.member?.role==='owner'||st.member?.canViewFinancials===true;
+ const canManageFlockData=()=>st.isAdmin===true||st.isFarmOwner===true||st.member?.role==='operator';
+ const canDeleteClosedFlock=()=>st.isAdmin===true||st.isFarmOwner===true;
+ const financeAllowed=()=>st.isAdmin===true||st.isFarmOwner===true||st.member?.canViewFinancials===true;
  const millis=v=>{if(!v)return 0;if(v instanceof Date)return v.getTime();if(typeof v.toMillis==='function')return v.toMillis();let x=Date.parse(v);return Number.isFinite(x)?x:0;};
  const recId=r=>r&&(r.flockId||r.loteId||r.lote_id||r.flock_id),records=f=>{
   const cycle=String(f?.cycleId||1),started=millis(f?.cycleStartedAt);
