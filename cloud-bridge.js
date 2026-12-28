@@ -973,6 +973,7 @@ const FlocksBridge = {
     const taskRefs = existingTasks.docs.map((snapshot) => snapshot.ref);
 
     return runTransaction(db, async (transaction) => {
+      const barnRef = null;
       const [closedSnapshot, activeSnapshot, flockLockSnapshot] = await Promise.all([
         transaction.get(closedRef),
         transaction.get(activeRef),
@@ -1005,6 +1006,18 @@ const FlocksBridge = {
         updatedAt: serverTimestamp()
       };
       const lock = flockLockSnapshot.exists() ? flockLockSnapshot.data() : {};
+      const actualBarnRef = barnRecordLockRef(safeFarmId, data.galpao || data.setor);
+      const refs = [...taskRefs];
+      if (actualBarnRef) refs.unshift(actualBarnRef);
+      const relatedSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+      const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
+      const taskSnapshots = actualBarnRef ? relatedSnapshots.slice(1) : relatedSnapshots;
+      const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      if (barn.blockedByFlockId && barn.blockedByFlockId !== id && isVacancyActive(barn)) {
+        throw new Error('O galpão está em vazio sanitário por outro lote; não é possível reabrir este ciclo nele.');
+      }
+
+      // Todas as leituras da transação terminam antes da primeira escrita.
       transaction.set(activeRef, restoredData);
       transaction.update(closedRef, {
         status: 'reaberto',
@@ -1018,14 +1031,8 @@ const FlocksBridge = {
         revision: Number(lock.revision || 0) + 1,
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
-      const barnRef = barnRecordLockRef(safeFarmId, data.galpao || data.setor);
-      if (barnRef) {
-        const barnSnapshot = await transaction.get(barnRef);
-        const barn = barnSnapshot.exists() ? barnSnapshot.data() : {};
-        if (barn.blockedByFlockId && barn.blockedByFlockId !== id && isVacancyActive(barn)) {
-          throw new Error('O galpão está em vazio sanitário por outro lote; não é possível reabrir este ciclo nele.');
-        }
-        transaction.set(barnRef, {
+      if (actualBarnRef) {
+        transaction.set(actualBarnRef, {
           tipo: 'manejo', recordLock: true, lockType: 'barn',
           barnName: safeText(data.galpao || data.setor),
           revision: Number(barn.revision || 0) + 1,
@@ -1034,17 +1041,16 @@ const FlocksBridge = {
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
-      for (const taskRef of taskRefs) {
-        const taskSnapshot = await transaction.get(taskRef);
+      taskSnapshots.forEach((taskSnapshot, index) => {
         if (taskSnapshot.exists() && taskSnapshot.data().status === 'pendente') {
-          transaction.update(taskRef, {
+          transaction.update(refs[index + (actualBarnRef ? 1 : 0)], {
             status: 'cancelado',
             cancelledAt: serverTimestamp(),
             cancelledReason: 'Lote reaberto para novo ciclo.',
             updatedAt: serverTimestamp()
           });
         }
-      }
+      });
       return { id, ...restored, status: 'ativo', cycleId: nextCycleId, cycleStartedAt: nowDate.toISOString() };
     });
   },
