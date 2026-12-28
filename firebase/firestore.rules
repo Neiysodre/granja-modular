@@ -123,6 +123,14 @@ service cloud.firestore {
     function hasLinkedFlock(data) {
       return linkedFlockId(data) is string && linkedFlockId(data) != '';
     }
+    function validBarnFields(data) {
+      return (!data.keys().hasAny(['galpao'])
+          || data.get('galpao', null) == null
+          || data.get('galpao', null) is string)
+        && (!data.keys().hasAny(['setor'])
+          || data.get('setor', null) == null
+          || data.get('setor', null) is string);
+    }
     function hasBarnAssignment(data) {
       return (data.get('galpao', '') is string && data.get('galpao', '') != '')
         || (data.get('setor', '') is string && data.get('setor', '') != '');
@@ -281,6 +289,7 @@ service cloud.firestore {
     }
     function canCreateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
+        && validBarnFields(request.resource.data)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
         && publicFlockFinanceIsSafe(request.resource.data)
         && managerFlockLockCreateIsValid(flockId);
@@ -288,6 +297,7 @@ service cloud.firestore {
     function canUpdateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
         && validLifecycleTransition(flockId)
+        && validBarnFields(request.resource.data)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
         && barnAssignmentNotRemoved(farmId, flockId, request.resource.data)
         && publicFlockFinanceIsSafe(request.resource.data)
