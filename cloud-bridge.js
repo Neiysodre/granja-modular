@@ -518,27 +518,15 @@ const SensorBridge = {
 };
 
 function flockRecordLockRef(farmId, flockId) {
-  return farmDoc(farmId, 'records', '__flock_lock__' + safeText(flockId));
+  return farmDoc(farmId, 'flocks', '__flock_lock__' + safeText(flockId));
 }
 
-function flockDeleteLockRef(farmId, flockId) {
-  return farmDoc(farmId, 'records', '__flock_delete__' + safeText(flockId));
-}
-
-function archiveDeleteLockRef(farmId, flockId) {
-  return farmDoc(farmId, 'records', '__archive_delete__' + safeText(flockId));
-}
-
-function normalizeBarnLockName(value) {
-  return safeText(value)
+function barnRecordLockRef(farmId, barnName) {
+  const normalized = safeText(barnName)
     .normalize('NFD')
     .replace(/[\\u0300-\\u036f]/g, '')
     .toLocaleLowerCase('pt-BR')
     .replace(/[^a-z0-9_-]/g, '_');
-}
-
-function barnRecordLockRef(farmId, barnName) {
-  const normalized = normalizeBarnLockName(barnName);
   if (!normalized || normalized.length > 100) return null;
   return farmDoc(farmId, 'flocks', '__barn_lock__' + normalized);
 }
@@ -569,6 +557,7 @@ function canViewFinancialsInCurrentContext() {
 }
 
 function canManageFlockDataInCurrentContext() {
+  // Espelha canManageFlockData das regras: admin, proprietário real ou operador.
   return activeContext?.isAdmin === true
     || activeContext?.member?.role === 'operator'
     || Boolean(activeContext?.user?.uid
@@ -579,13 +568,8 @@ function recordFlockId(record) {
   return safeText(record?.flockId || record?.loteId || record?.lote_id || record?.flock_id);
 }
 
-function canManageFlockDataInCurrentContext() {
-  // Mantém o mesmo critério de canManageFlockData das regras Firestore:
-  // administrador, ownerId da granja ou membro com papel operator.
-  return activeContext?.isAdmin === true
-    || activeContext?.member?.role === 'operator'
-    || Boolean(activeContext?.user?.uid
-      && activeContext?.farm?.ownerId === activeContext.user.uid);
+function lifecycleLockRef(farmId, lockId) {
+  return farmDoc(farmId, 'lifecycle_locks', safeText(lockId));
 }
 
 async function queryRecordsForFlock(farmId, flockId, canViewFinancials) {
