@@ -83,20 +83,6 @@
           "order": "ASCENDING"
         }
       ]
-    },
-    {
-      "collectionGroup": "closed_flocks",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "financiallySanitized",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "closedAt",
-          "order": "DESCENDING"
-        }
-      ]
     }
   ],
   "fieldOverrides": [
