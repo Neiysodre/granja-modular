@@ -4,84 +4,16 @@
       "collectionGroup": "sensor_history",
       "queryScope": "COLLECTION",
       "fields": [
-        {
-          "fieldPath": "metricKey",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "createdAt",
-          "order": "DESCENDING"
-        }
+        { "fieldPath": "metricKey", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     },
     {
       "collectionGroup": "records",
       "queryScope": "COLLECTION",
       "fields": [
-        {
-          "fieldPath": "tipo",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "createdAt",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "records",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "flockId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "tipo",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "records",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "loteId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "tipo",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "records",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "lote_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "tipo",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "records",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "flock_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "tipo",
-          "order": "ASCENDING"
-        }
+        { "fieldPath": "tipo", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     }
   ],
@@ -90,10 +22,7 @@
       "collectionGroup": "members",
       "fieldPath": "uid",
       "indexes": [
-        {
-          "order": "ASCENDING",
-          "queryScope": "COLLECTION_GROUP"
-        }
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
       ]
     }
   ]
