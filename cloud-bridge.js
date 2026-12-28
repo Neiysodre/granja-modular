@@ -711,6 +711,8 @@ const RecordsBridge = {
         flockId,
         cycleId,
         status: 'active',
+        lastRecordId: recordRef.id,
+        lastOperation: 'create',
         revision: revision + 1,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid
@@ -770,6 +772,7 @@ const RecordsBridge = {
       transaction.set(lockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
+        lastRecordId: ref.id, lastOperation: 'update',
         revision: Number(lock.revision || 0) + 1,
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
@@ -826,6 +829,7 @@ const RecordsBridge = {
       transaction.set(lockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId, cycleId: currentCycleId, status: 'active',
+        lastRecordId: ref.id, lastOperation: 'delete',
         revision: Number(lock.revision || 0) + 1,
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
