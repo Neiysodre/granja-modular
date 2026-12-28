@@ -629,12 +629,10 @@ const RecordsBridge = {
 
     if (!id) {
       if (recordId) {
-        return runTransaction(db, async (transaction) => {
-          const prior = await transaction.get(recordRef);
-          if (prior.exists()) return snapshotObject(prior);
-          transaction.set(recordRef, record);
-          return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
-        });
+        // A chave de operação torna o ID determinístico; setDoc é idempotente e evita
+        // uma leitura GET de documento inexistente que as regras de records podem negar.
+        await setDoc(recordRef, record);
+        return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
       }
       const ref = await addDoc(base, record);
       return { id: ref.id, ...data, createdAt: new Date().toISOString() };
@@ -643,12 +641,10 @@ const RecordsBridge = {
     const flockRef = farmDoc(farmId, 'flocks', id);
     const lockRef = flockRecordLockRef(farmId, id);
     return runTransaction(db, async (transaction) => {
-      const [flockSnapshot, lockSnapshot, priorSnapshot] = await Promise.all([
+      const [flockSnapshot, lockSnapshot] = await Promise.all([
         transaction.get(flockRef),
-        transaction.get(lockRef),
-        transaction.get(recordRef)
+        transaction.get(lockRef)
       ]);
-      if (recordId && priorSnapshot.exists()) return snapshotObject(priorSnapshot);
       if (!flockSnapshot.exists()) throw new Error('O lote não está ativo; novos lançamentos foram bloqueados.');
       const flock = flockSnapshot.data();
       if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())) {
@@ -670,6 +666,7 @@ const RecordsBridge = {
         updatedAt: serverTimestamp(),
         updatedBy: user.uid
       });
+      // O ID determinístico evita duplicatas sem precisar ler um registro inexistente.
       transaction.set(recordRef, cycleRecord);
       return { id: recordRef.id, ...data, flockId: id, cycleId, createdAt: new Date().toISOString() };
     });
@@ -678,18 +675,105 @@ const RecordsBridge = {
   async update(farmId, recordId, data) {
     assertCloudReady();
     const user = requireCurrentUser();
-    await updateDoc(farmDoc(farmId, 'records', safeText(recordId)), {
-      ...data,
-      updatedBy: user.uid,
-      updatedAt: serverTimestamp()
+    const safeFarmId = assertFarmId(farmId);
+    const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
+    const requestedFlockId = recordFlockId(data);
+    if (!requestedFlockId) {
+      await updateDoc(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      return true;
+    }
+    return runTransaction(db, async (transaction) => {
+      const recordSnapshot = await transaction.get(ref);
+      if (!recordSnapshot.exists() || recordSnapshot.data().recordLock === true) {
+        throw new Error('Lançamento não encontrado.');
+      }
+      const current = recordSnapshot.data();
+      const currentFlockId = recordFlockId(current);
+      if (currentFlockId !== requestedFlockId) {
+        throw new Error('Não é permitido transferir um lançamento entre lotes pela edição.');
+      }
+      const flockRef = farmDoc(safeFarmId, 'flocks', currentFlockId);
+      const lockRef = flockRecordLockRef(safeFarmId, currentFlockId);
+      const [flockSnapshot, lockSnapshot] = await Promise.all([
+        transaction.get(flockRef),
+        transaction.get(lockRef)
+      ]);
+      if (!flockSnapshot.exists()) throw new Error('O lote deste lançamento não está ativo.');
+      const flock = flockSnapshot.data();
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      const currentCycleId = Number(lock.cycleId || flock.cycleId || 1);
+      const recordCycleId = current.cycleId === undefined ? null : Number(current.cycleId);
+      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
+      const legacyRecordIsCurrent = recordCycleId === null
+        && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
+      if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())
+          || lock.status === 'closed'
+          || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
+        throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
+      }
+      transaction.update(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
+      return true;
     });
-    return true;
   },
 
   async remove(farmId, recordId) {
     assertCloudReady();
-    await deleteDoc(farmDoc(farmId, 'records', safeText(recordId)));
-    return true;
+    const user = requireCurrentUser();
+    const safeFarmId = assertFarmId(farmId);
+    const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
+    return runTransaction(db, async (transaction) => {
+      const recordSnapshot = await transaction.get(ref);
+      if (!recordSnapshot.exists()) return true;
+      const current = recordSnapshot.data();
+      if (current.recordLock === true) throw new Error('Registro técnico interno não pode ser excluído pela tela de lançamentos.');
+      const flockId = recordFlockId(current);
+      if (!flockId) {
+        transaction.delete(ref);
+        return true;
+      }
+      const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
+      const closedRef = farmDoc(safeFarmId, 'closed_flocks', flockId);
+      const lockRef = flockRecordLockRef(safeFarmId, flockId);
+      const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
+        transaction.get(flockRef),
+        transaction.get(closedRef),
+        transaction.get(lockRef)
+      ]);
+      if (!flockSnapshot.exists()) {
+        if (closedSnapshot.exists()) {
+          throw new Error('O histórico de um lote encerrado é preservado e não pode ser excluído por esta tela.');
+        }
+        // Cadastro do lote já foi removido: permite apenas limpar o lançamento órfão.
+        transaction.delete(ref);
+        return true;
+      }
+      const flock = flockSnapshot.data();
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      const currentCycleId = Number(lock.cycleId || flock.cycleId || 1);
+      const recordCycleId = current.cycleId === undefined ? null : Number(current.cycleId);
+      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
+      const legacyRecordIsCurrent = recordCycleId === null
+        && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
+      if (['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())
+          || lock.status === 'closed'
+          || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
+        throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser excluído.');
+      }
+      transaction.delete(ref);
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId, cycleId: currentCycleId, status: 'active',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
+      return true;
+    });
   }
 };
 
