@@ -62,16 +62,67 @@ async function migrateArchive(archiveRef) {
   });
 }
 
+async function migrateActiveFlock(flockRef) {
+  return db.runTransaction(async (transaction) => {
+    const flockSnapshot = await transaction.get(flockRef);
+    if (!flockSnapshot.exists) return 'missing';
+    const flock = flockSnapshot.data();
+    if (flock.financiallySanitized === true
+        && financeFields.every((key) => flock[key] === null || flock[key] === undefined)) {
+      return 'already-safe';
+    }
+
+    const finance = {};
+    for (const key of financeFields) {
+      if (flock[key] !== null && flock[key] !== undefined) finance[key] = flock[key];
+    }
+    const financeRef = flockRef.parent.parent
+      .collection('closed_flock_finance')
+      .doc(flockRef.id);
+    if (Object.keys(finance).length) {
+      transaction.set(financeRef, {
+        ...finance,
+        flockId: flockRef.id,
+        cycleId: Number(flock.cycleId || 1),
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedBy: 'firebase-admin-active-flock-migration'
+      }, { merge: true });
+    }
+    transaction.update(flockRef, {
+      sales: null,
+      expenses: null,
+      realizedBalance: null,
+      totalCost: null,
+      custoAquisicao: null,
+      financiallySanitized: true,
+      financialSanitizedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return Object.keys(finance).length ? 'migrated-with-finance' : 'migrated-no-finance';
+  });
+}
+
 async function main() {
   let farms = 0;
   let archives = 0;
   let migratedWithFinance = 0;
   let migratedWithoutFinance = 0;
   let alreadySafe = 0;
+  let activeLots = 0;
+  let activeLotsWithFinance = 0;
 
   const farmsSnapshot = await db.collection('farms').get();
   for (const farmDocument of farmsSnapshot.docs) {
     farms += 1;
+    const activeSnapshot = await farmDocument.ref.collection('flocks').get();
+    for (const flockDocument of activeSnapshot.docs) {
+      if (flockDocument.id.startsWith('__barn_lock__')
+          || flockDocument.id.startsWith('__flock_lock__')) continue;
+      activeLots += 1;
+      const result = await migrateActiveFlock(flockDocument.ref);
+      if (result === 'migrated-with-finance') activeLotsWithFinance += 1;
+    }
+
     const archivesSnapshot = await farmDocument.ref.collection('closed_flocks').get();
     for (const archiveDocument of archivesSnapshot.docs) {
       archives += 1;
@@ -85,7 +136,9 @@ async function main() {
   process.stdout.write([
     'Migração de arquivos concluída.',
     'Granjas: ' + farms,
-    'Arquivos examinados: ' + archives,
+    'Lotes ativos examinados: ' + activeLots,
+    'Lotes ativos com valores financeiros movidos: ' + activeLotsWithFinance,
+    'Arquivos encerrados examinados: ' + archives,
     'Arquivos com valores financeiros movidos: ' + migratedWithFinance,
     'Arquivos sem valores financeiros marcados como seguros: ' + migratedWithoutFinance,
     'Arquivos já seguros: ' + alreadySafe
