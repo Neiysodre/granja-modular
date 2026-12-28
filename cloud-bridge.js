@@ -1392,6 +1392,12 @@ const FlocksBridge = {
         throw new Error('Lote não encontrado ou já removido.');
       }
       const flock = sourceSnapshot.data();
+      const legacyFinanceFields = ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'];
+      if (!canStoreFinancialSummary && legacyFinanceFields.some((key) =>
+        flock[key] !== undefined && flock[key] !== null
+      )) {
+        throw new Error('Este lote ainda contém dados financeiros antigos. Entre como proprietário/administrador uma vez para a migração automática antes de encerrá-lo com este acesso.');
+      }
       if (isClosedFlockStatus(flock.status)
           || ['closing', 'deleting'].includes(String(flock.lifecycleStatus || '').toLowerCase())) {
         throw new Error('O lote já está em outra operação de ciclo de vida. Atualize a tela antes de tentar novamente.');
@@ -1570,12 +1576,21 @@ const FlocksBridge = {
             updatedAt: serverTimestamp(),
             updatedBy: user.uid
           };
-          if (sales !== undefined && sales !== null) financePayload.sales = Number(sales);
-          else if (sourceSales !== undefined && sourceSales !== null) financePayload.sales = Number(sourceSales);
-          if (expenses !== undefined && expenses !== null) financePayload.expenses = Number(expenses);
-          else if (sourceExpenses !== undefined && sourceExpenses !== null) financePayload.expenses = Number(sourceExpenses);
-          if (realizedBalance !== undefined && realizedBalance !== null) financePayload.realizedBalance = Number(realizedBalance);
-          else if (sourceBalance !== undefined && sourceBalance !== null) financePayload.realizedBalance = Number(sourceBalance);
+          if (sales !== undefined && sales !== null) {
+            const currentSales = Number(sales);
+            financePayload.sales = currentSales === 0 && sourceSales !== undefined && sourceSales !== null
+              ? Number(sourceSales) : currentSales;
+          } else if (sourceSales !== undefined && sourceSales !== null) financePayload.sales = Number(sourceSales);
+          if (expenses !== undefined && expenses !== null) {
+            const currentExpenses = Number(expenses);
+            financePayload.expenses = currentExpenses === 0 && sourceExpenses !== undefined && sourceExpenses !== null
+              ? Number(sourceExpenses) : currentExpenses;
+          } else if (sourceExpenses !== undefined && sourceExpenses !== null) financePayload.expenses = Number(sourceExpenses);
+          if (realizedBalance !== undefined && realizedBalance !== null) {
+            const currentBalance = Number(realizedBalance);
+            financePayload.realizedBalance = currentBalance === 0 && sourceBalance !== undefined && sourceBalance !== null
+              ? Number(sourceBalance) : currentBalance;
+          } else if (sourceBalance !== undefined && sourceBalance !== null) financePayload.realizedBalance = Number(sourceBalance);
           if (sourceTotalCost !== undefined && sourceTotalCost !== null) financePayload.totalCost = Number(sourceTotalCost);
           if (sourceAcquisition !== undefined && sourceAcquisition !== null) financePayload.custoAquisicao = Number(sourceAcquisition);
           transaction.set(financeRef, financePayload, { merge: true });
