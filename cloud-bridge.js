@@ -1610,7 +1610,7 @@ const FlocksBridge = {
           const existingFinance = financeSnapshot.exists() ? financeSnapshot.data() : {};
           const finance = {};
           ['sales', 'expenses', 'realizedBalance', 'totalCost', 'custoAquisicao'].forEach((key) => {
-            if ((existingFinance[key] === undefined || existingFinance[key] === null)
+            if (!Object.prototype.hasOwnProperty.call(existingFinance, key)
                 && Object.prototype.hasOwnProperty.call(current, key)
                 && current[key] !== undefined && current[key] !== null) {
               finance[key] = current[key];
