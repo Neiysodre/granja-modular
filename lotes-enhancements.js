@@ -190,7 +190,7 @@ function install(){
   body.append(kpis);
   const progressCard=make('section','space-y-2');
   if(pct===null)progressCard.append(make('p','text-xs text-slate-500','Meta não informada; progresso não estimado.'));
-  else{progressCard.append(make('p','text-xs text-slate-500','Progresso: '+fmt(pct,1)+'%'));const bar=make('div','h-2 rounded-full bg-slate-200 dark:bg-night-700');const fill=make('div','h-2 rounded-full bg-agro-600');fill.style.width=fmt(pct,2)+'%';bar.append(fill);progressCard.append(bar);}
+  else{progressCard.append(make('p','text-xs text-slate-500','Progresso: '+fmt(pct,1)+'%'));const bar=make('div','h-2 rounded-full bg-slate-200 dark:bg-night-700');const fill=make('div','h-2 rounded-full bg-agro-600');fill.style.width=String(Math.max(0,Math.min(100,pct)))+'%';bar.append(fill);progressCard.append(bar);}
   if(m.milestone)progressCard.append(make('p','text-xs text-slate-500','Próximo marco em '+(m.milestone[0]-m.ageDays)+' dia(s): '+m.milestone[1]+'.'));
   body.append(progressCard);
   const metricsSection=make('section','space-y-2');metricsSection.append(make('h3','text-sm font-bold','Resumo e indicadores'));
