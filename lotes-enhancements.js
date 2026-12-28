@@ -33,20 +33,29 @@ function install(){
  const sumKeys=(rows,keys)=>rows.reduce((s,r)=>s+keys.reduce((a,k)=>a+Math.max(0,n(r[k])??0),0),0);
  const ui=st.loteUI||(st.loteUI={tab:'ativos',query:'',profile:st.profile||'todos',editId:null,modalId:null});
  let loteCharts=[];
- let activeSubmitOperation=null;
+ let activeSubmitOperation=null,activeSubmitFlockId=null;
  const rawDataInsert=S.DataService.insert.bind(S.DataService);
  S.DataService.insert=async function(table,data){
-  const enriched=table==='records'&&activeSubmitOperation&&!data?.idempotencyKey
-   ?Object.assign({},data,{idempotencyKey:activeSubmitOperation})
-   :data;
+  let enriched=data;
+  if(table==='records'){
+   enriched=Object.assign({},data||{});
+   if(activeSubmitOperation&&!enriched.idempotencyKey)enriched.idempotencyKey=activeSubmitOperation;
+   if(activeSubmitFlockId&&!recId(enriched))enriched.flockId=activeSubmitFlockId;
+  }
   return rawDataInsert(table,enriched);
  };
  document.addEventListener('submit',event=>{
   const form=event.target;
   if(!form||form.tagName!=='FORM')return;
   const key=operationId(form);
+  const lotSelect=form.querySelector('select[data-gm-lot-select="true"]');
   activeSubmitOperation=key;
-  queueMicrotask(()=>{if(activeSubmitOperation===key)activeSubmitOperation=null;});
+  activeSubmitFlockId=lotSelect&&lotSelect.value?String(lotSelect.value):null;
+  if(lotSelect){st.lotePrefillId=null;st.lotePrefillProfile=null;}
+  queueMicrotask(()=>{
+   if(activeSubmitOperation===key)activeSubmitOperation=null;
+   activeSubmitFlockId=null;
+  });
  },true);
  const busyForms=new WeakSet();
  const operationId=form=>{if(!form.dataset.gmOperationId){const seed=globalThis.crypto?.randomUUID?.()||('gm'+Date.now().toString(36)+Math.random().toString(36).slice(2));form.dataset.gmOperationId=String(seed).replace(/[^A-Za-z0-9_-]/g,'').slice(0,80);}return form.dataset.gmOperationId;};
@@ -78,7 +87,7 @@ function install(){
  }
  const kpi=(l,v,h)=>'<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-night-900 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">'+esc(l)+'</p><p class="mt-1 text-lg font-extrabold">'+v+'</p>'+(h?'<p class="mt-1 text-[10px] text-slate-500">'+esc(h)+'</p>':'')+'</div>';
  const badge=s=>'<span class="inline-flex rounded-full border border-slate-300 dark:border-slate-600 px-2 py-1 text-[10px] font-extrabold">'+esc(s)+'</span>';
- function voidFor(g){let key=norm(g),today=dt(new Date());if(!key)return null;let a=(st.closedFlocks||[]).filter(f=>closed(f)&&norm(f.galpao||f.setor)===key).map(f=>({f,d:dt(f.dataLiberacaoGalpao)})).filter(x=>x.d&&today&&x.d>today).sort((a,b)=>a.d-b.d);return a.length?{f:a[0].f,d:a[0].d,left:days(today,a[0].d)}:null;}
+ function voidFor(g){let key=norm(g),today=dt(new Date());if(!key)return null;let a=(st.closedFlocks||[]).filter(f=>closed(f)&&norm(f.galpao||f.setor)===key).map(f=>({f,d:dt(f.dataLiberacaoGalpao)})).filter(x=>x.d&&today&&x.d>=today).sort((a,b)=>a.d-b.d);return a.length?{f:a[0].f,d:a[0].d,left:days(today,a[0].d)}:null;}
  function voidNotices(){let today=dt(new Date());return (st.closedFlocks||[]).filter(f=>closed(f)&&f.dataLiberacaoGalpao).map(f=>({f,d:dt(f.dataLiberacaoGalpao)})).filter(x=>x.d&&today&&x.d>=today&&String(x.f.galpao||x.f.setor||'').trim()).map(x=>'<div class="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs"><strong>'+esc(x.f.galpao||x.f.setor)+' · vazio sanitário</strong><p class="mt-1">Liberação '+(days(today,x.d)>0?'em '+days(today,x.d)+' dia(s)':'prevista para hoje')+' · '+dateLabel(x.d)+'</p></div>').join('');}
  function form(f){let editing=!!f,p=profile(f||{}),start=entry(f||{}),initial=n(f&&(f.qtdInicialAlojada??f.avesIniciais)),v=x=>esc(x??'');return '<section class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-night-800 p-4 sm:p-5"><div class="mb-3 flex items-center justify-between"><div><h3 class="text-sm font-bold">'+(editing?'Editar lote':'Novo lote')+'</h3><p class="mt-1 text-xs text-slate-500">Essenciais primeiro; dados técnicos opcionais.</p></div>'+(editing?'<button type="button" onclick="gmLotCancel()" class="rounded-lg border px-3 py-2 text-xs">Cancelar</button>':'')+'</div><form class="space-y-3" onsubmit="event.preventDefault();gmLotSave(this,'+(editing?arg(f.id):"''")+')"><div class="grid grid-cols-1 gap-3 sm:grid-cols-2">'
   +'<label class="text-xs font-bold">Nome / código<input name="nome" required maxlength="100" value="'+v(f&&(f.nome||f.codigo))+'" class="mt-1 w-full rounded-xl border bg-slate-50 dark:bg-night-900 p-2.5 text-sm"></label><label class="text-xs font-bold">Perfil<select name="perfil" class="mt-1 w-full rounded-xl border bg-slate-50 dark:bg-night-900 p-2.5 text-sm"><option value="poedeiras"'+(p==='poedeiras'?' selected':'')+'>Poedeiras</option><option value="corte"'+(p==='corte'?' selected':'')+'>Corte</option></select></label>'
@@ -210,13 +219,29 @@ function install(){
   let v=k=>form.elements.namedItem(k)?.value,nome=String(v('nome')||'').trim(),p=v('perfil')==='corte'?'corte':'poedeiras',entrada=v('entrada'),aves=n(v('aves')),idade=n(v('idade')),area=n(v('area')),cost=n(v('custo')),weight=n(v('peso')),meta=n(v('meta'));
   if(!nome||!entrada||aves===null||!Number.isInteger(aves)||aves<1||idade===null||!Number.isInteger(idade)||idade<1)return S.NotificationService.toast('Confira nome, data, idade e quantidade inicial.','warning');
   if((area!==null&&area<=0)||(cost!==null&&cost<0)||(weight!==null&&weight<=0)||(meta!==null&&meta<=0))return S.NotificationService.toast('Confira os valores técnicos informados.','warning');
-  let galpao=String(v('galpao')||'').trim(),old=id?(st.lotes||[]).find(f=>String(f.id)===String(id)):null,block=voidFor(galpao);if(!galpao)return S.NotificationService.toast('Informe o galpão ou setor para controlar o vazio sanitário.','warning');
+  let galpao=String(v('galpao')||'').trim(),old=id?(st.lotes||[]).find(f=>String(f.id)===String(id)):null,block=voidFor(galpao);
+  if(!galpao)return S.NotificationService.toast('Informe o galpão ou setor para controlar o vazio sanitário.','warning');
   if(block&&norm(old?.galpao||old?.setor)!==norm(galpao))return S.NotificationService.toast('Galpão em vazio sanitário até '+dateLabel(block.d)+'.','warning');
-  let data=Object.assign({},old||{},{nome,codigo:nome,perfil:p,galpao,linhagem:String(v('linhagem')||'').trim(),entrada,dataAlojamento:entrada,idadeNaChegadaDias:idade,avesIniciais:aves,qtdInicialAlojada:aves,status:old?.status||'ativo',areaGalpaoM2:area,custoAquisicao:cost,pesoMedioInicialG:weight,fornecedor:String(v('fornecedor')||'').trim(),metaEncerramentoValor:meta,metaEncerramentoUnidade:v('metaUnidade')==='semanas'?'semanas':'dias',observacoes:String(v('obs')||'').trim()});
-  if(!old){data.avesAtuais=aves;data.idempotencyKey=operationId(form);}
-  try{if(old){await S.DataService.update('flocks',id,data);st.lotes=st.lotes.map(f=>String(f.id)===String(id)?data:f);}else{let made=await S.DataService.insert('flocks',data);st.lotes.unshift(Object.assign({},data,made));}ui.editId=null;GM.renderApp();S.NotificationService.toast(old?'Lote atualizado.':'Lote cadastrado.','success');}catch(e){S.NotificationService.toast('Falha ao salvar: '+e.message,'error');}
+  let edited={nome,codigo:nome,perfil:p,galpao,linhagem:String(v('linhagem')||'').trim(),entrada,dataAlojamento:entrada,idadeNaChegadaDias:idade,avesIniciais:aves,qtdInicialAlojada:aves,areaGalpaoM2:area,custoAquisicao:cost,pesoMedioInicialG:weight,fornecedor:String(v('fornecedor')||'').trim(),metaEncerramentoValor:meta,metaEncerramentoUnidade:v('metaUnidade')==='semanas'?'semanas':'dias',observacoes:String(v('obs')||'').trim()};
+  let data=edited;
+  if(old){
+   data={};Object.entries(edited).forEach(([key,value])=>{if(String(old[key]??'')!==String(value??''))data[key]=value;});
+   if(!Object.keys(data).length){ui.editId=null;GM.renderApp();return S.NotificationService.toast('Nenhuma alteração foi feita.','info');}
+  }else{
+   data=Object.assign({},edited,{status:'ativo',avesAtuais:aves,idempotencyKey:operationId(form)});
+  }
+  try{
+   if(old){
+    const fresh=await S.DataService.update('flocks',id,data);
+    st.lotes=st.lotes.map(f=>String(f.id)===String(id)?Object.assign({},f,fresh&&typeof fresh==='object'?fresh:data):f);
+   }else{
+    let made=await S.DataService.insert('flocks',data);
+    st.lotes.unshift(Object.assign({},data,made));
+   }
+   ui.editId=null;GM.renderApp();S.NotificationService.toast(old?'Lote atualizado.':'Lote cadastrado.','success');
+  }catch(e){S.NotificationService.toast('Falha ao salvar: '+e.message,'error');}
  };
- window.gmLotRegister=id=>{let f=getLot(id);if(!f||closed(f))return;st.lotePrefillId=String(id);st.profile=profile(f);st.registroTab='manejo';st.route='registro';location.hash='registro';GM.renderApp();};
+ window.gmLotRegister=id=>{let f=getLot(id);if(!f||closed(f))return;st.lotePrefillId=String(id);st.lotePrefillProfile=profile(f);st.registroTab='manejo';st.route='registro';location.hash='registro';GM.renderApp();};
  window.gmLotOpen=id=>{let f=getLot(id);if(!f)return;ui.modalId=String(id);openDiagnostic(f);};
  window.gmLotCloseModal=()=>{destroy();ui.modalId=null;$('modal-root').replaceChildren();};
  window.gmLotShare=id=>{let f=getLot(id),m=calc(f),a=['BOLETIM DO LOTE · GRANJA MODULAR','Lote: '+f.nome,'Perfil: '+(m.profile==='poedeiras'?'Poedeiras':'Corte'),'Galpão: '+(f.galpao||'—'),'Idade: '+(m.ageDays===null?'—':m.ageDays+' dias / '+fmt(m.ageWeeks,1)+' sem.'),'Fase: '+m.stage,'Aves vivas: '+(m.live===null?'—':fmt(m.live,0)),'Viabilidade: '+(m.viability===null?'—':fmt(m.viability,1)+'%')];if(m.profile==='poedeiras')a.push('Postura: '+(m.posture===null?'—':fmt(m.posture,1)+'%'),'Média 7 dias: '+(m.posture7===null?'—':fmt(m.posture7,1)+'%'),'Ovos: '+(m.eggRecords?fmt(m.eggs,0):'—'));else a.push('Peso médio: '+(m.avgKg===null?'—':fmt(m.avgKg,3)+' kg'),'GPD: '+(m.gpd===null?'—':fmt(m.gpd,1)+' g/dia'),'CA: '+(m.ca===null?'—':fmt(m.ca,3)),'IEP: '+(m.iep===null?'—':fmt(m.iep,1)));if(m.financeHasData)a.push('Resultado líquido: '+brl(m.balance));a.push('Dados calculados apenas com registros vinculados.');window.open('https://wa.me/?text='+encodeURIComponent(a.join('\n')),'_blank','noopener,noreferrer');};
@@ -251,16 +276,16 @@ function install(){
   }catch(e){S.NotificationService.toast('Falha ao encerrar: '+e.message,'error');}
  };
  window.gmLotReopen=async id=>{let f=(st.closedFlocks||[]).find(x=>String(x.id)===String(id)&&closed(x));if(!f)return;let message='Reabrir "'+f.nome+'" desfaz o encerramento e retoma o MESMO grupo de aves, mantendo a data de alojamento, a idade e os lançamentos. A tarefa de vazio sanitário deste encerramento será cancelada. Para alojar um NOVO grupo, cadastre outro lote após a liberação sanitária. Confirma?';if(!confirm(message))return;try{let data=await C.FlocksBridge.reopen(st.farmId,String(id));st.lotes.unshift(Object.assign({},data,{id:String(id),status:'ativo'}));st.closedFlocks=st.closedFlocks.map(x=>String(x.id)===String(id)?Object.assign({},x,{status:'reaberto'}):x);ui.tab='ativos';window.gmLotCloseModal();GM.renderApp();S.NotificationService.toast('Ciclo original reativado; idade e lançamentos preservados.','success');}catch(e){S.NotificationService.toast('Falha ao reabrir: '+e.message,'error');}};
- window.gmLotDelete=async(id,isClosed)=>{let f=getLot(id),count=records(f).length;if(isClosed&&st.member?.role!=='owner'&&st.isAdmin!==true)return S.NotificationService.toast('Somente o proprietário pode excluir lote encerrado.','warning');if(!confirm(count?'Há '+count+' registro(s) vinculado(s). Excluir somente o cadastro?':'Excluir cadastro do lote?'))return;if(!confirm('Confirmação final: excluir "'+f.nome+'"?'))return;try{if(isClosed){await C.FlocksBridge.removeClosed(st.farmId,String(id));st.closedFlocks=st.closedFlocks.filter(x=>String(x.id)!==String(id));}else{await S.DataService.remove('flocks',String(id));st.lotes=st.lotes.filter(x=>String(x.id)!==String(id));}GM.renderApp();S.NotificationService.toast('Cadastro excluído; histórico dos registros preservado.','success');}catch(e){S.NotificationService.toast('Falha ao excluir: '+e.message,'error');}};
+ window.gmLotDelete=async(id,isClosed)=>{let f=getLot(id),count=records(f).length;if(isClosed&&st.member?.role!=='owner'&&st.isAdmin!==true)return S.NotificationService.toast('Somente o proprietário pode excluir lote encerrado.','warning');let countLabel=financeAllowed()?'registro(s) vinculado(s)':'registro(s) de manejo visíveis (lançamentos financeiros não são exibidos)';if(!confirm(count?'Há '+count+' '+countLabel+'. Excluir somente o cadastro?':'Excluir cadastro do lote?'))return;if(!confirm('Confirmação final: excluir "'+f.nome+'"?'))return;try{if(isClosed){await C.FlocksBridge.removeClosed(st.farmId,String(id));st.closedFlocks=st.closedFlocks.filter(x=>String(x.id)!==String(id));}else{await S.DataService.remove('flocks',String(id));st.lotes=st.lotes.filter(x=>String(x.id)!==String(id));}GM.renderApp();S.NotificationService.toast('Cadastro excluído; histórico dos registros preservado.','success');}catch(e){S.NotificationService.toast('Falha ao excluir: '+e.message,'error');}};
  window.gmLotSave=guardForm(window.gmLotSave);
  window.gmLotWeight=guardForm(window.gmLotWeight);
  window.gmLotSanitary=guardForm(window.gmLotSanitary);
  window.gmLotClose=guardForm(window.gmLotClose);
  const originalPublishTrace=window.GM4.publishTrace;
- if(typeof originalPublishTrace==='function'&&!originalPublishTrace.__lotLiveBirds){const wrappedPublish=async function(flockId){const f=getLot(flockId);if(f){const metric=calc(f);if(metric.live!==null){f.avesAtuais=metric.live;const index=(st.lotes||[]).findIndex(item=>String(item.id)===String(flockId));if(index>=0)st.lotes[index]={...st.lotes[index],avesAtuais:metric.live};try{await S.DataService.update('flocks',String(flockId),{avesAtuais:metric.live});}catch(error){S.NotificationService.toast('Não foi possível sincronizar a contagem atual de aves antes de publicar o QR: '+error.message,'error');return;}}}return originalPublishTrace.apply(this,arguments);};wrappedPublish.__lotLiveBirds=true;window.GM4.publishTrace=wrappedPublish;}
+ if(typeof originalPublishTrace==='function'&&!originalPublishTrace.__lotLiveBirds){const wrappedPublish=async function(flockId){const f=getLot(flockId);if(f){const metric=calc(f);if(metric.live!==null){f.avesAtuais=metric.live;if(!closed(f)){const index=(st.lotes||[]).findIndex(item=>String(item.id)===String(flockId));if(index>=0)st.lotes[index]={...st.lotes[index],avesAtuais:metric.live};try{await S.DataService.update('flocks',String(flockId),{avesAtuais:metric.live});}catch(error){S.NotificationService.toast('Não foi possível sincronizar a contagem atual de aves antes de publicar o QR: '+error.message,'error');return;}}else{st.closedFlocks=st.closedFlocks.map(item=>String(item.id)===String(flockId)?Object.assign({},item,{avesAtuais:metric.live}):item);}}}return originalPublishTrace.apply(this,arguments);};wrappedPublish.__lotLiveBirds=true;window.GM4.publishTrace=wrappedPublish;}
  window.GM4.renderLotes=renderLotes;
- let oldReg=window.GM4.renderRegistro;if(typeof oldReg==='function'&&!oldReg.__lotPrefill){let wrapped=function(){let html=oldReg.apply(this,arguments),prefill=st.lotePrefillId;if(!prefill||typeof html!=='string')return html;let needle='<option value="'+esc(prefill)+'">';st.lotePrefillId=null;return html.replace(needle,'<option value="'+esc(prefill)+'" selected>');};wrapped.__lotPrefill=true;window.GM4.renderRegistro=wrapped;}
- let oldRender=GM.renderApp.bind(GM);GM.renderApp=function(){let out=oldRender();if(st.route==='lotes'&&ui.modalId){let f=getLot(ui.modalId);if(f)openDiagnostic(f);}else if(ui.modalId){ui.modalId=null;destroy();$('modal-root').replaceChildren();}return out;};
+ let oldReg=window.GM4.renderRegistro;if(typeof oldReg==='function'&&!oldReg.__lotPrefill){let wrapped=function(){let prefill=st.lotePrefillId,selectedProfile=st.lotePrefillProfile,savedProfile=st.profile,html;try{if(selectedProfile)st.profile=selectedProfile;html=oldReg.apply(this,arguments);}finally{st.profile=savedProfile;}if(!prefill||typeof html!=='string')return html;let needle='<option value="'+esc(prefill)+'">',optionAt=html.indexOf(needle);if(optionAt<0)return html;let selectStart=html.lastIndexOf('<select',optionAt),selectEnd=html.indexOf('</select>',optionAt);if(selectStart<0||selectEnd<0)return html.replace(needle,'<option value="'+esc(prefill)+'" selected>');selectEnd+='</select>'.length;let selectHtml=html.slice(selectStart,selectEnd).replace('<select','<select data-gm-lot-select="true"').replace(needle,'<option value="'+esc(prefill)+'" selected>');return html.slice(0,selectStart)+selectHtml+html.slice(selectEnd);};wrapped.__lotPrefill=true;window.GM4.renderRegistro=wrapped;}
+ let oldRender=GM.renderApp.bind(GM);GM.renderApp=function(){let out=oldRender();if(st.route!=='registro'){st.lotePrefillId=null;st.lotePrefillProfile=null;}if(st.route==='lotes'&&ui.modalId){let f=getLot(ui.modalId);if(f)openDiagnostic(f);}else if(ui.modalId){ui.modalId=null;destroy();$('modal-root').replaceChildren();}return out;};
  console.info('[Granja Modular] Lotes avançados carregados.');
 }
 window.addEventListener('gm4-ready',install,{once:true});if(window.__gm4Ready)install();
