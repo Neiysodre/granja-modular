@@ -111,6 +111,14 @@ service cloud.firestore {
     function recordPath(farmId, recordId) {
       return /databases/$(database)/documents/farms/$(farmId)/records/$(recordId);
     }
+    function lotLifecycleMigrationPath(farmId) {
+      return /databases/$(database)/documents/farms/$(farmId)/settings/lot_lifecycle_migration;
+    }
+    function lotLifecycleMigrationReady(farmId) {
+      return exists(lotLifecycleMigrationPath(farmId))
+        && get(lotLifecycleMigrationPath(farmId)).data.get('status', '') == 'complete'
+        && get(lotLifecycleMigrationPath(farmId)).data.get('version', 0) == 1;
+    }
     function linkedFlockId(data) {
       let flockId = data.get('flockId', '');
       let loteId = data.get('loteId', '');
@@ -152,7 +160,8 @@ service cloud.firestore {
       let flock = get(flockPath(farmId, flockId)).data;
       let barnLockId = flock.get('barnLockId', '');
       return !hasBarnAssignment(flock)
-        || (barnLockId is string
+        || (lotLifecycleMigrationReady(farmId)
+          && barnLockId is string
           && barnLockId != ''
           && exists(barnLockPath(farmId, barnLockId))
           && (
@@ -195,6 +204,7 @@ service cloud.firestore {
       let barnLockId = data.get('barnLockId', '');
       return (!hasBarnAssignment(data) && !data.keys().hasAny(['barnLockId']))
         || (hasBarnAssignment(data)
+          && lotLifecycleMigrationReady(farmId)
           && barnLockId is string
           && barnLockId != ''
           && existsAfter(barnLockPath(farmId, barnLockId))
