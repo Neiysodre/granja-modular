@@ -109,11 +109,20 @@ service cloud.firestore {
       return /databases/$(database)/documents/farms/$(farmId)/records/$(recordId);
     }
     function linkedFlockId(data) {
-      return data.get('flockId',
-        data.get('loteId', data.get('lote_id', data.get('flock_id', ''))));
+      let flockId = data.get('flockId', '');
+      let loteId = data.get('loteId', '');
+      let loteSnake = data.get('lote_id', '');
+      let flockSnake = data.get('flock_id', '');
+      return (flockId is string && flockId != '') ? flockId
+        : ((loteId is string && loteId != '') ? loteId
+          : ((loteSnake is string && loteSnake != '') ? loteSnake : flockSnake));
     }
     function hasLinkedFlock(data) {
       return linkedFlockId(data) is string && linkedFlockId(data) != '';
+    }
+    function hasBarnAssignment(data) {
+      return (data.get('galpao', '') is string && data.get('galpao', '') != '')
+        || (data.get('setor', '') is string && data.get('setor', '') != '');
     }
     function flockIsOpen(farmId, flockId) {
       return exists(flockPath(farmId, flockId))
@@ -126,12 +135,17 @@ service cloud.firestore {
         && !exists(flockLockPath(farmId, flockId));
     }
     function barnIsAvailable(farmId, flockId) {
-      return !get(flockPath(farmId, flockId)).data.keys().hasAny(['barnLockId'])
-        || !exists(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId))
-        || !get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.keys().hasAny(['blockedUntil'])
-        || get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.blockedUntil == null
-        || get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.blockedUntil <= request.time
-        || get(barnLockPath(farmId, get(flockPath(farmId, flockId)).data.barnLockId)).data.get('blockedByFlockId', '') == flockId;
+      let flock = get(flockPath(farmId, flockId)).data;
+      let barnLockId = flock.get('barnLockId', '');
+      return !hasBarnAssignment(flock)
+        || (barnLockId is string
+          && barnLockId != ''
+          && exists(barnLockPath(farmId, barnLockId))
+          && (
+            !get(barnLockPath(farmId, barnLockId)).data.keys().hasAny(['blockedUntil'])
+            || get(barnLockPath(farmId, barnLockId)).data.blockedUntil == null
+            || get(barnLockPath(farmId, barnLockId)).data.blockedUntil <= request.time
+          ));
     }
     function publicFlockFinanceIsSafe(data) {
       return data.get('sales', null) == null
@@ -160,40 +174,96 @@ service cloud.firestore {
           && !exists(archivePath(farmId, linkedFlockId(data))));
     }
     function barnAssignmentIsSafe(farmId, flockId, data) {
-      return !data.keys().hasAny(['barnLockId'])
-        || (data.barnLockId is string
-          && existsAfter(barnLockPath(farmId, data.barnLockId))
+      let barnLockId = data.get('barnLockId', '');
+      return (!hasBarnAssignment(data) && !data.keys().hasAny(['barnLockId']))
+        || (hasBarnAssignment(data)
+          && barnLockId is string
+          && barnLockId != ''
+          && existsAfter(barnLockPath(farmId, barnLockId))
           && (
             (data.get('galpao', '') != ''
-              && data.get('galpao', '') == getAfter(barnLockPath(farmId, data.barnLockId)).data.get('barnName', ''))
+              && data.get('galpao', '') == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
             || (data.get('galpao', '') == ''
-              && data.get('setor', '') == getAfter(barnLockPath(farmId, data.barnLockId)).data.get('barnName', ''))
+              && data.get('setor', '') == getAfter(barnLockPath(farmId, barnLockId)).data.get('barnName', ''))
           )
           && (
-            !getAfter(barnLockPath(farmId, data.barnLockId)).data.keys().hasAny(['blockedUntil'])
-            || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil == null
-            || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil <= request.time
-            || getAfter(barnLockPath(farmId, data.barnLockId)).data.get('blockedByFlockId', '') == flockId
+            !getAfter(barnLockPath(farmId, barnLockId)).data.keys().hasAny(['blockedUntil'])
+            || getAfter(barnLockPath(farmId, barnLockId)).data.blockedUntil == null
+            || getAfter(barnLockPath(farmId, barnLockId)).data.blockedUntil <= request.time
           ));
     }
+    function isFlockLockDocument(flockId) {
+      return flockId.matches('^__flock_lock__.+$');
+    }
+    function managerFlockLockCreateIsValid(flockId) {
+      return !isFlockLockDocument(flockId)
+        || (request.resource.data.keys().hasAll([
+              'tipo', 'recordLock', 'lockType', 'flockId', 'cycleId', 'status',
+              'revision', 'lastRecordId', 'lastOperation', 'updatedAt', 'updatedBy'
+            ])
+          && flockId == '__flock_lock__' + request.resource.data.flockId
+          && request.resource.data.tipo == 'manejo'
+          && request.resource.data.recordLock == true
+          && request.resource.data.lockType == 'flock'
+          && request.resource.data.cycleId is int
+          && request.resource.data.status == 'active'
+          && request.resource.data.revision == 0
+          && request.resource.data.lastRecordId == '__initial__'
+          && request.resource.data.lastOperation == 'create'
+          && request.resource.data.updatedBy == request.auth.uid);
+    }
+    function managerFlockLockUpdateIsValid(flockId) {
+      return !isFlockLockDocument(flockId)
+        || (request.resource.data.keys().hasAll([
+              'tipo', 'recordLock', 'lockType', 'flockId', 'cycleId', 'status',
+              'revision', 'lastRecordId', 'lastOperation', 'updatedAt', 'updatedBy'
+            ])
+          && flockId == '__flock_lock__' + request.resource.data.flockId
+          && request.resource.data.flockId == resource.data.flockId
+          && request.resource.data.tipo == 'manejo'
+          && request.resource.data.recordLock == true
+          && request.resource.data.lockType == 'flock'
+          && request.resource.data.cycleId == resource.data.cycleId
+          && request.resource.data.revision == resource.data.get('revision', 0) + 1
+          && request.resource.data.status in ['active', 'closed', 'deleted']
+          && request.resource.data.lastRecordId is string
+          && request.resource.data.lastRecordId.matches('^[A-Za-z0-9_-]{1,128}$')
+          && request.resource.data.lastOperation in ['create', 'update', 'delete']
+          && request.resource.data.updatedBy == request.auth.uid);
+    }
     function validLifecycleTransition(flockId) {
-      return request.resource.data.get('lifecycleStatus', resource.data.get('lifecycleStatus', 'active'))
-          == resource.data.get('lifecycleStatus', 'active')
-        || (resource.data.get('lifecycleStatus', 'active') == 'active'
-          && request.resource.data.get('lifecycleStatus', '') in ['closing', 'deleting'])
-        || (resource.data.get('lifecycleStatus', '') in ['closing', 'deleting']
-          && request.resource.data.get('lifecycleStatus', 'active') == 'active');
+      let previousStatus = resource.data.get('status', 'active');
+      let nextStatus = request.resource.data.get('status', previousStatus);
+      return (isFlockLockDocument(flockId)
+          && nextStatus in ['active', 'closed', 'deleted']
+          && (
+            nextStatus == previousStatus
+            || (previousStatus == 'active' && nextStatus in ['closed', 'deleted'])
+            || (previousStatus == 'closed' && nextStatus == 'active')
+          ))
+        || (!isFlockLockDocument(flockId)
+          && nextStatus == previousStatus
+          && (
+            request.resource.data.get('lifecycleStatus', resource.data.get('lifecycleStatus', 'active'))
+              == resource.data.get('lifecycleStatus', 'active')
+            || (resource.data.get('lifecycleStatus', 'active') == 'active'
+              && request.resource.data.get('lifecycleStatus', '') in ['closing', 'deleting'])
+            || (resource.data.get('lifecycleStatus', '') in ['closing', 'deleting']
+              && request.resource.data.get('lifecycleStatus', 'active') == 'active')
+          ));
     }
     function canCreateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
-        && publicFlockFinanceIsSafe(request.resource.data);
+        && publicFlockFinanceIsSafe(request.resource.data)
+        && managerFlockLockCreateIsValid(flockId);
     }
     function canUpdateFlockDocument(farmId, flockId) {
       return canManageFlockData(farmId)
         && validLifecycleTransition(flockId)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
-        && publicFlockFinanceIsSafe(request.resource.data);
+        && publicFlockFinanceIsSafe(request.resource.data)
+        && managerFlockLockUpdateIsValid(flockId);
     }
 
     function memberFlockLockShape(flockId) {
@@ -296,8 +366,10 @@ service cloud.firestore {
         && !existsAfter(archivePath(farmId, flockId));
     }
     function legacyCloseTransition(farmId, flockId) {
+      let legacyFlock = get(flockPath(farmId, flockId)).data;
       return exists(flockPath(farmId, flockId))
-        && !get(flockPath(farmId, flockId)).data.keys().hasAny(['lifecycleStatus', 'barnLockId'])
+        && !legacyFlock.keys().hasAny(['lifecycleStatus', 'barnLockId'])
+        && !hasBarnAssignment(legacyFlock)
         && !exists(flockLockPath(farmId, flockId))
         && !existsAfter(flockPath(farmId, flockId));
     }
