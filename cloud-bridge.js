@@ -796,7 +796,17 @@ const FlocksBridge = {
       collection(db, 'farms', assertFarmId(farmId), 'flocks'),
       orderBy('createdAt', 'desc')
     ));
-    return docsArray(result).filter((flock) => !String(flock.id || '').startsWith('__barn_lock__') && !String(flock.id || '').startsWith('__flock_lock__'));
+    const mayReadFinancials = activeContext?.isAdmin === true
+      || activeContext?.member?.role === 'owner'
+      || activeContext?.member?.canViewFinancials === true;
+    return docsArray(result)
+      .filter((flock) => !String(flock.id || '').startsWith('__barn_lock__') && !String(flock.id || '').startsWith('__flock_lock__'))
+      .map((flock) => {
+        if (mayReadFinancials) return flock;
+        const safeFlock = { ...flock };
+        ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safeFlock[key]; });
+        return safeFlock;
+      });
   },
 
   async add(farmId, data) {
