@@ -524,7 +524,7 @@ function flockRecordLockRef(farmId, flockId) {
 function barnRecordLockRef(farmId, barnName) {
   const normalized = safeText(barnName)
     .normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase('pt-BR')
     .replace(/[^a-z0-9_-]/g, '_');
   if (!normalized || normalized.length > 100) return null;
@@ -2047,12 +2047,21 @@ const RelayBridge = {
 
 function traceText(value, fallback = '', maxLength = 120) {
   return safeText(value, fallback)
-    .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
     .slice(0, maxLength);
 }
 
 function validTraceDate(value) {
-  return !value || /^\\d{4}-\\d{2}-\\d{2}$/.test(String(value));
+  if (!value) return true;
+  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
 }
 
 const TraceBridge = {
