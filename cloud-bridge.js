@@ -787,8 +787,15 @@ const RecordsBridge = {
           throw new Error('O lote está encerrado ou em processo de encerramento; novos lançamentos foram bloqueados.');
         }
         const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+        if (lock.status === 'closed') throw new Error('O ciclo deste lote foi encerrado.');
         const cycleId = Number(lock.cycleId || flock.cycleId || 1);
         const revision = Number(lock.revision || 0);
+        if (!Number.isInteger(cycleId) || cycleId < 1) {
+          throw new Error('O metadado cycleId deste lote está inválido; atualize o cadastro antes de lançar.');
+        }
+        if (!Number.isInteger(revision) || revision < 0) {
+          throw new Error('A revisão do lock deste lote está inválida; atualize o cadastro antes de lançar.');
+        }
         const assignedBarnName = flockBarnName(flock);
         const barnRef = flock.barnLockId
           ? farmDoc(safeFarmId, 'flocks', safeText(flock.barnLockId))
@@ -798,7 +805,6 @@ const RecordsBridge = {
         stage = 'transaction.read barnRef';
         const barnSnapshot = barnRef ? await transaction.get(barnRef) : null;
         const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-        const barnName = assignedBarnName || safeText(barn.barnName);
         const keepLegacyWritePath = Boolean(
           !mayNormalizeLegacy && assignedBarnName && !flock.barnLockId && !lockSnapshot.exists()
         );
