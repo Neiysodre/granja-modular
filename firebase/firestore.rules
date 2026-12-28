@@ -152,6 +152,35 @@ service cloud.firestore {
         || (!exists(flockPath(farmId, linkedFlockId(data)))
           && !exists(archivePath(farmId, linkedFlockId(data))));
     }
+    function barnAssignmentIsSafe(farmId, flockId, data) {
+      return !data.keys().hasAny(['barnLockId'])
+        || (data.barnLockId is string
+          && existsAfter(barnLockPath(farmId, data.barnLockId))
+          && (
+            !getAfter(barnLockPath(farmId, data.barnLockId)).data.keys().hasAny(['blockedUntil'])
+            || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil == null
+            || getAfter(barnLockPath(farmId, data.barnLockId)).data.blockedUntil <= request.time
+            || getAfter(barnLockPath(farmId, data.barnLockId)).data.get('blockedByFlockId', '') == flockId
+          ));
+    }
+    function validLifecycleTransition(flockId) {
+      return request.resource.data.get('lifecycleStatus', resource.data.get('lifecycleStatus', 'active'))
+          == resource.data.get('lifecycleStatus', 'active')
+        || (resource.data.get('lifecycleStatus', 'active') == 'active'
+          && request.resource.data.get('lifecycleStatus', '') in ['closing', 'deleting'])
+        || (resource.data.get('lifecycleStatus', '') in ['closing', 'deleting']
+          && request.resource.data.get('lifecycleStatus', 'active') == 'active');
+    }
+    function canCreateFlockDocument(farmId, flockId) {
+      return canManageFlockData(farmId)
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data);
+    }
+    function canUpdateFlockDocument(farmId, flockId) {
+      return canManageFlockData(farmId)
+        && validLifecycleTransition(flockId)
+        && barnAssignmentIsSafe(farmId, flockId, request.resource.data);
+    }
+
     function memberFlockLockShape(flockId) {
       return request.resource.data.keys().hasOnly([
           'tipo', 'recordLock', 'lockType', 'flockId', 'cycleId', 'status',
@@ -381,7 +410,10 @@ service cloud.firestore {
       match /flocks/{flockId} {
         allow read: if isAdmin() || isFarmMember(farmId);
         // Membros comuns alteram só o documento técnico de revisão, no mesmo commit do manejo.
-        allow create, update: if canManageFlockData(farmId)
+        allow create: if canCreateFlockDocument(farmId, flockId)
+          || (flockId.matches('^__flock_lock__.+$')
+            && canWriteMemberFlockLock(farmId, flockId));
+        allow update: if canUpdateFlockDocument(farmId, flockId)
           || (flockId.matches('^__flock_lock__.+$')
             && canWriteMemberFlockLock(farmId, flockId));
         allow delete: if canDeleteActiveFlock(farmId, flockId)
