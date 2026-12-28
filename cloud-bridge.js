@@ -98,6 +98,21 @@ function safeText(value, fallback = '') {
   return String(value ?? fallback).trim();
 }
 
+function normalizeFlockBarnFields(data = {}) {
+  const normalized = { ...data };
+  if (Object.prototype.hasOwnProperty.call(normalized, 'galpao')) {
+    normalized.galpao = safeText(normalized.galpao);
+  }
+  if (Object.prototype.hasOwnProperty.call(normalized, 'setor')) {
+    normalized.setor = safeText(normalized.setor);
+  }
+  return normalized;
+}
+
+function flockBarnName(flock) {
+  return safeText(flock?.galpao) || safeText(flock?.setor);
+}
+
 function normalizeMetricList(metrics, fallback = STARTER_METRICS) {
   const source = Array.isArray(metrics) ? metrics : fallback;
   return [...new Set(source.map((item) => String(item)).filter((item) => ALL_METRICS.includes(item)))];
@@ -706,118 +721,205 @@ const RecordsBridge = {
   },
 
   async add(farmId, data) {
-    assertCloudReady();
-    if (!data || !safeText(data.tipo)) throw new Error('Registro precisa informar o tipo.');
-    const user = requireCurrentUser();
-    const safeFarmId = assertFarmId(farmId);
-    const flockId = recordFlockId(data);
-    const recordId = operationDocumentId('op_', data.idempotencyKey);
-    const base = collection(db, 'farms', safeFarmId, 'records');
-    const recordRef = recordId ? doc(base, recordId) : doc(base);
-    const record = {
-      ...data,
-      ...(flockId ? { flockId } : {}),
-      farmId: safeFarmId,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    delete record.idempotencyKey;
-    delete record.recordLock;
-    delete record.lockType;
+    let stage = 'validate-input';
+    let safeFarmId = '';
+    let flockId = '';
+    let recordRef = null;
+    let attemptedWrites = [];
 
-    if (!flockId) {
-      if (!recordId) {
-        const created = await addDoc(base, record);
-        return { id: created.id, ...data, createdAt: new Date().toISOString() };
-      }
-      return runTransaction(db, async (transaction) => {
-        const previous = await transaction.get(recordRef);
-        if (previous.exists()) return snapshotObject(previous);
-        transaction.set(recordRef, record);
-        return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
-      });
-    }
+    try {
+      assertCloudReady();
+      if (!data || !safeText(data.tipo)) throw new Error('Registro precisa informar o tipo.');
+      const user = requireCurrentUser();
+      safeFarmId = assertFarmId(farmId);
+      flockId = recordFlockId(data);
+      const recordId = operationDocumentId('op_', data.idempotencyKey);
+      const base = collection(db, 'farms', safeFarmId, 'records');
+      recordRef = recordId ? doc(base, recordId) : doc(base);
+      const record = {
+        ...data,
+        ...(flockId ? { flockId } : {}),
+        farmId: safeFarmId,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      delete record.idempotencyKey;
+      delete record.recordLock;
+      delete record.lockType;
 
-    const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
-    const lockRef = flockRecordLockRef(safeFarmId, flockId);
-    return runTransaction(db, async (transaction) => {
-      const reads = [transaction.get(flockRef), transaction.get(lockRef)];
-      if (recordId) reads.push(transaction.get(recordRef));
-      const snapshots = await Promise.all(reads);
-      const flockSnapshot = snapshots[0];
-      const lockSnapshot = snapshots[1];
-      const existingRecord = recordId ? snapshots[2] : null;
-      if (existingRecord?.exists()) return snapshotObject(existingRecord);
-      if (!flockSnapshot.exists()) throw new Error('O lote não está ativo; novos lançamentos foram bloqueados.');
-      const flock = flockSnapshot.data();
-      if (isLifecycleMutationBlocked(flock)) {
-        throw new Error('O lote está encerrado ou em processo de encerramento; novos lançamentos foram bloqueados.');
+      if (!flockId) {
+        if (!recordId) {
+          stage = 'records.add (sem lote)';
+          const created = await addDoc(base, record);
+          return { id: created.id, ...data, createdAt: new Date().toISOString() };
+        }
+        stage = 'records.transaction.get (idempotência, sem lote)';
+        return await runTransaction(db, async (transaction) => {
+          attemptedWrites = [];
+          const previous = await transaction.get(recordRef);
+          if (previous.exists()) return snapshotObject(previous);
+          stage = 'records.transaction.set recordRef (sem lote)';
+          attemptedWrites.push('recordRef.set');
+          transaction.set(recordRef, record);
+          stage = 'transaction.commit: ' + attemptedWrites.join(', ');
+          return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
+        });
       }
-      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
-      if (lock.status === 'closed') throw new Error('O ciclo deste lote foi encerrado.');
-      const cycleId = Number(lock.cycleId || flock.cycleId || 1);
-      const revision = Number(lock.revision || 0);
-      const barnName = safeText(flock.galpao || flock.setor);
-      const barnRef = flock.barnLockId
-        ? farmDoc(safeFarmId, 'flocks', safeText(flock.barnLockId))
-        : (barnName ? barnRecordLockRef(safeFarmId, barnName) : null);
-      const mayNormalizeLegacy = canManageFlockDataInCurrentContext();
-      const barnSnapshot = barnRef ? await transaction.get(barnRef) : null;
-      const keepLegacyWritePath = Boolean(!mayNormalizeLegacy && barnName && !flock.barnLockId && !lockSnapshot.exists());
-      const shouldClaimBarn = Boolean(barnRef && (mayNormalizeLegacy || flock.barnLockId === barnRef.id));
-      const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-      if (shouldClaimBarn && barn.activeFlockId && barn.activeFlockId !== flockId) {
-        throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '.');
-      }
-      if (shouldClaimBarn && isVacancyActive(barn)) {
-        const until = barn.blockedUntil?.toDate ? barn.blockedUntil.toDate() : new Date(barn.blockedUntil);
-        throw new Error('Este galpão está em vazio sanitário até ' + until.toLocaleDateString('pt-BR') + '.');
-      }
-      const cycleRecord = { ...record, cycleId };
-      if (mayNormalizeLegacy) {
-        const normalizedFlock = { lifecycleStatus: 'active', cycleId };
-        if (barnRef) normalizedFlock.barnLockId = barnRef.id;
-        transaction.update(flockRef, normalizedFlock);
-        if (barnRef) {
+
+      const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
+      const lockRef = flockRecordLockRef(safeFarmId, flockId);
+      stage = 'records.transaction.read flockRef/lockRef/recordRef';
+      return await runTransaction(db, async (transaction) => {
+        attemptedWrites = [];
+        stage = 'transaction.read flockRef/lockRef/recordRef';
+        const reads = [transaction.get(flockRef), transaction.get(lockRef)];
+        if (recordId) reads.push(transaction.get(recordRef));
+        const snapshots = await Promise.all(reads);
+        const flockSnapshot = snapshots[0];
+        const lockSnapshot = snapshots[1];
+        const existingRecord = recordId ? snapshots[2] : null;
+        if (existingRecord?.exists()) return snapshotObject(existingRecord);
+        if (!flockSnapshot.exists()) throw new Error('O lote não está ativo; novos lançamentos foram bloqueados.');
+
+        const flock = flockSnapshot.data();
+        if (isLifecycleMutationBlocked(flock)) {
+          throw new Error('O lote está encerrado ou em processo de encerramento; novos lançamentos foram bloqueados.');
+        }
+        const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+        const cycleId = Number(lock.cycleId || flock.cycleId || 1);
+        const revision = Number(lock.revision || 0);
+        const assignedBarnName = flockBarnName(flock);
+        const barnRef = flock.barnLockId
+          ? farmDoc(safeFarmId, 'flocks', safeText(flock.barnLockId))
+          : (assignedBarnName ? barnRecordLockRef(safeFarmId, assignedBarnName) : null);
+
+        const mayNormalizeLegacy = canManageFlockDataInCurrentContext();
+        stage = 'transaction.read barnRef';
+        const barnSnapshot = barnRef ? await transaction.get(barnRef) : null;
+        const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+        const barnName = assignedBarnName || safeText(barn.barnName);
+        const keepLegacyWritePath = Boolean(
+          !mayNormalizeLegacy && assignedBarnName && !flock.barnLockId && !lockSnapshot.exists()
+        );
+        const shouldClaimBarn = Boolean(
+          barnRef && (mayNormalizeLegacy || flock.barnLockId === barnRef.id)
+        );
+
+        if (shouldClaimBarn && barn.activeFlockId && barn.activeFlockId !== flockId) {
+          throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '.');
+        }
+        if (shouldClaimBarn && isVacancyActive(barn)) {
+          const until = barn.blockedUntil?.toDate ? barn.blockedUntil.toDate() : new Date(barn.blockedUntil);
+          throw new Error('Este galpão está em vazio sanitário até ' + until.toLocaleDateString('pt-BR') + '.');
+        }
+
+        const cycleRecord = { ...record, cycleId };
+        const barnFieldsNeedNormalization = Boolean(assignedBarnName) && (
+          (typeof flock.galpao === 'string' && flock.galpao !== safeText(flock.galpao))
+          || (typeof flock.setor === 'string' && flock.setor !== safeText(flock.setor))
+        );
+        const canNormalizeBarnAssignment = Boolean(assignedBarnName);
+        const shouldNormalizeFlock = Boolean(mayNormalizeLegacy && (
+          flock.lifecycleStatus !== 'active'
+          || !Number.isInteger(flock.cycleId)
+          || Number(flock.cycleId) !== cycleId
+          || (canNormalizeBarnAssignment && flock.barnLockId !== barnRef?.id)
+          || barnFieldsNeedNormalization
+        ));
+        const shouldRepairBarn = Boolean(mayNormalizeLegacy && barnRef && canNormalizeBarnAssignment && (
+          !barnSnapshot?.exists()
+          || safeText(barn.barnName) !== assignedBarnName
+          || safeText(barn.activeFlockId) !== flockId
+        ));
+
+        if (shouldNormalizeFlock) {
+          const normalizedFlock = { lifecycleStatus: 'active', cycleId };
+          if (canNormalizeBarnAssignment) normalizedFlock.barnLockId = barnRef.id;
+          if (Object.prototype.hasOwnProperty.call(flock, 'galpao')) {
+            normalizedFlock.galpao = safeText(flock.galpao);
+          }
+          if (Object.prototype.hasOwnProperty.call(flock, 'setor')) {
+            normalizedFlock.setor = safeText(flock.setor);
+          }
+          stage = 'transaction.update flockRef';
+          attemptedWrites.push('flockRef.update');
+          transaction.update(flockRef, normalizedFlock);
+        }
+
+        if (shouldRepairBarn) {
+          stage = 'transaction.set barnRef';
+          attemptedWrites.push('barnRef.set');
           transaction.set(barnRef, {
-            tipo: 'manejo', recordLock: true, lockType: 'barn',
-            barnName,
+            tipo: 'manejo',
+            recordLock: true,
+            lockType: 'barn',
+            barnName: assignedBarnName,
             revision: Number(barn.revision || 0) + 1,
             blockedUntil: barn.blockedUntil || null,
             blockedByFlockId: barn.blockedByFlockId || null,
             activeFlockId: flockId,
-            updatedAt: serverTimestamp(), updatedBy: user.uid
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
           });
         }
-      }
-      if (!keepLegacyWritePath) {
-        transaction.set(lockRef, {
-          tipo: 'manejo',
-          recordLock: true,
-          lockType: 'flock',
-          flockId,
-          cycleId,
-          status: 'active',
-          lastRecordId: recordRef.id,
-          lastOperation: 'create',
-          revision: revision + 1,
-          updatedAt: serverTimestamp(),
-          updatedBy: user.uid
-        });
-      }
-      transaction.set(recordRef, cycleRecord);
-      return { id: recordRef.id, ...data, flockId, cycleId, createdAt: new Date().toISOString() };
-    });
+
+        if (!keepLegacyWritePath) {
+          stage = 'transaction.set lockRef';
+          attemptedWrites.push('lockRef.set');
+          transaction.set(lockRef, {
+            tipo: 'manejo',
+            recordLock: true,
+            lockType: 'flock',
+            flockId,
+            cycleId,
+            status: 'active',
+            lastRecordId: recordRef.id,
+            lastOperation: 'create',
+            revision: revision + 1,
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
+          });
+        }
+
+        stage = 'transaction.set recordRef';
+        attemptedWrites.push('recordRef.set');
+        transaction.set(recordRef, cycleRecord);
+        stage = 'transaction.commit: ' + attemptedWrites.join(', ');
+        return { id: recordRef.id, ...data, flockId, cycleId, createdAt: new Date().toISOString() };
+      });
+    } catch (error) {
+      console.error('[Granja Modular] RecordsBridge.add falhou', {
+        code: error?.code || null,
+        message: error?.message || String(error),
+        stage,
+        farmId: safeFarmId || null,
+        flockId: flockId || null,
+        recordId: recordRef?.id || null,
+        tipo: safeText(data?.tipo),
+        idempotencyKeyPresent: Boolean(data?.idempotencyKey),
+        attemptedWrites: attemptedWrites.slice()
+      });
+      throw error;
+    }
   },
 
   async update(farmId, recordId, data) {
-    assertCloudReady();
-    const user = requireCurrentUser();
-    const safeFarmId = assertFarmId(farmId);
-    const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
-    return runTransaction(db, async (transaction) => {
-      const recordSnapshot = await transaction.get(ref);
+    let stage = 'validate-input';
+    let safeFarmId = '';
+    const safeRecordId = safeText(recordId);
+    let currentFlockId = '';
+    let attemptedWrites = [];
+    try {
+      assertCloudReady();
+      const user = requireCurrentUser();
+      safeFarmId = assertFarmId(farmId);
+      const ref = farmDoc(safeFarmId, 'records', safeRecordId);
+      stage = 'records.update.transaction.read recordRef';
+      return await runTransaction(db, async (transaction) => {
+        attemptedWrites = [];
+        stage = 'transaction.get recordRef';
+        const recordSnapshot = await transaction.get(ref);
       if (!recordSnapshot.exists() || recordSnapshot.data().recordLock === true) {
         throw new Error('Lançamento não encontrado.');
       }
@@ -825,19 +927,23 @@ const RecordsBridge = {
       const safeData = { ...data };
       delete safeData.recordLock;
       delete safeData.lockType;
-      const currentFlockId = recordFlockId(current);
+      currentFlockId = recordFlockId(current);
       const requestedFlockId = recordFlockId(safeData);
       if (requestedFlockId && requestedFlockId !== currentFlockId) {
         throw new Error('Não é permitido transferir um lançamento entre lotes pela edição.');
       }
       if (!currentFlockId) {
+        stage = 'transaction.update unlinked recordRef';
+        attemptedWrites.push('recordRef.update');
         transaction.update(ref, { ...safeData, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        stage = 'transaction.commit: recordRef.update';
         return true;
       }
 
       const flockRef = farmDoc(safeFarmId, 'flocks', currentFlockId);
       const closedRef = farmDoc(safeFarmId, 'closed_flocks', currentFlockId);
       const lockRef = flockRecordLockRef(safeFarmId, currentFlockId);
+      stage = 'transaction.read linked flock/closedFlock/lock';
       const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
         transaction.get(flockRef),
         transaction.get(closedRef),
@@ -845,7 +951,10 @@ const RecordsBridge = {
       ]);
       if (!flockSnapshot.exists()) {
         if (closedSnapshot.exists()) throw new Error('O histórico de um lote encerrado é imutável.');
+        stage = 'transaction.update recordRef (lote legado sem documento ativo)';
+        attemptedWrites.push('recordRef.update');
         transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        stage = 'transaction.commit: recordRef.update';
         return true;
       }
       const flock = flockSnapshot.data();
@@ -860,7 +969,11 @@ const RecordsBridge = {
           || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
       }
+      stage = 'transaction.update recordRef';
+      attemptedWrites.push('recordRef.update');
       transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      stage = 'transaction.set flock lockRef';
+      attemptedWrites.push('flockLockRef.set');
       transaction.set(lockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
@@ -868,8 +981,22 @@ const RecordsBridge = {
         revision: Number(lock.revision || 0) + 1,
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
+      stage = 'transaction.commit: ' + attemptedWrites.join(', ');
       return true;
-    });
+      });
+    } catch (error) {
+      console.error('[Granja Modular] RecordsBridge.update falhou', {
+        code: error?.code || null,
+        message: error?.message || String(error),
+        stage,
+        farmId: safeFarmId || null,
+        recordId: safeRecordId || null,
+        flockId: currentFlockId || null,
+        attemptedWrites: attemptedWrites.slice(),
+        fields: data && typeof data === 'object' ? Object.keys(data) : []
+      });
+      throw error;
+    }
   },
 
   async remove(farmId, recordId) {
@@ -1037,7 +1164,7 @@ const FlocksBridge = {
     const operationId = operationDocumentId('flock_', data?.idempotencyKey);
     const flocks = collection(db, 'farms', safeFarmId, 'flocks');
     const flockRef = operationId ? doc(flocks, operationId) : doc(flocks);
-    const source = { ...(data || {}) };
+    const source = normalizeFlockBarnFields(data || {});
     const initialCost = Number(source.initialAcquisitionCost || 0);
     delete source.idempotencyKey;
     delete source.initialAcquisitionCost;
@@ -1050,7 +1177,8 @@ const FlocksBridge = {
     if (initialCost > 0 && !canViewFinancialsInCurrentContext()) {
       throw new Error('Seu acesso não permite lançar o custo inicial do lote.');
     }
-    const barnRef = barnRecordLockRef(safeFarmId, source.galpao || source.setor);
+    const barnName = flockBarnName(source);
+    const barnRef = barnRecordLockRef(safeFarmId, barnName);
     if (!barnRef) throw new Error('Informe o galpão ou setor para controlar o vazio sanitário.');
     const legacyBarnBlocker = await findLegacyBarnBlocker(safeFarmId, barnRef.id);
     if (legacyBarnBlocker) throw new Error(legacyBarnBlocker.message);
@@ -1107,7 +1235,7 @@ const FlocksBridge = {
       });
       transaction.set(barnRef, {
         tipo: 'manejo', recordLock: true, lockType: 'barn',
-        barnName: safeText(source.galpao || source.setor),
+        barnName,
         revision: Number(barn.revision || 0) + 1,
         blockedUntil: barn.blockedUntil || null,
         blockedByFlockId: barn.blockedByFlockId || null,
@@ -1145,6 +1273,7 @@ const FlocksBridge = {
   },
 
   async update(farmId, flockId, data) {
+    data = normalizeFlockBarnFields(data || {});
     assertCloudReady();
     const user = requireCurrentUser();
     const safeFarmId = assertFarmId(farmId);
@@ -1157,7 +1286,7 @@ const FlocksBridge = {
     const requestedProfile = data && Object.prototype.hasOwnProperty.call(data, 'perfil')
       ? safeText(data.perfil) : null;
     const currentProfile = safeText(selectedFlock.perfil || 'poedeiras');
-    const selectedBarnName = safeText(data?.galpao || data?.setor || selectedFlock.galpao || selectedFlock.setor);
+    const selectedBarnName = flockBarnName(data) || flockBarnName(selectedFlock);
     const selectedBarnRef = selectedBarnName ? barnRecordLockRef(safeFarmId, selectedBarnName) : null;
     if (selectedBarnRef) {
       const legacyBarnBlocker = await findLegacyBarnBlocker(safeFarmId, selectedBarnRef.id, id);
@@ -1189,11 +1318,11 @@ const FlocksBridge = {
           || Number(cycleLockSnapshot.exists() ? cycleLockSnapshot.data().revision || 0 : 0) !== profileGuard.revision)) {
         throw new Error('Novos lançamentos foram registrados durante a edição. O perfil permaneceu inalterado; atualize o lote.');
       }
-      const newBarnName = safeText(data?.galpao || data?.setor || current.galpao || current.setor);
+      const newBarnName = flockBarnName(data) || flockBarnName(current);
       const newBarnRef = current.barnLockId && newBarnName === safeText(current.galpao || current.setor)
         ? farmDoc(safeFarmId, 'flocks', safeText(current.barnLockId))
         : (newBarnName ? barnRecordLockRef(safeFarmId, newBarnName) : null);
-      const oldBarnName = safeText(current.galpao || current.setor);
+      const oldBarnName = flockBarnName(current);
       const oldBarnRef = current.barnLockId
         ? farmDoc(safeFarmId, 'flocks', safeText(current.barnLockId))
         : (oldBarnName ? barnRecordLockRef(safeFarmId, oldBarnName) : null);
@@ -2330,39 +2459,54 @@ async function compressImageToJpeg(file) {
 }
 
 async function uploadComprovante(farmId, file) {
-  assertCloudReady();
-  assertFarmId(farmId);
-  if (!(file instanceof File)) throw new TypeError('Selecione um arquivo válido.');
-  if (file.size > 5 * 1024 * 1024) throw new Error('O arquivo deve ter no máximo 5 MB.');
-  if (!(file.type.startsWith('image/') || file.type === 'application/pdf')) {
-    throw new Error('Use uma imagem ou um arquivo PDF.');
-  }
+  let stage = 'validate-file';
+  let safeFarmId = '';
+  try {
+    assertCloudReady();
+    safeFarmId = assertFarmId(farmId);
+    if (!(file instanceof File)) throw new TypeError('Selecione um arquivo válido.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('O arquivo deve ter no máximo 5 MB.');
+    if (!(file.type.startsWith('image/') || file.type === 'application/pdf')) {
+      throw new Error('Use uma imagem ou um arquivo PDF.');
+    }
 
-  const preparedFile = file.type.startsWith('image/')
-    ? await compressImageToJpeg(file)
-    : file;
-  const signed = await workerPost('/api/cloudinary/sign', { farmId });
-  const form = new FormData();
-  form.append('file', preparedFile);
-  form.append('api_key', signed.apiKey);
-  form.append('timestamp', String(signed.timestamp));
-  form.append('folder', signed.folder);
-  form.append('allowed_formats', signed.allowedFormats);
-  form.append('signature', signed.signature);
+    stage = 'prepare-attachment';
+    const preparedFile = file.type.startsWith('image/')
+      ? await compressImageToJpeg(file)
+      : file;
+    stage = 'request-cloudinary-signature';
+    const signed = await workerPost('/api/cloudinary/sign', { farmId: safeFarmId });
+    const form = new FormData();
+    form.append('file', preparedFile);
+    form.append('api_key', signed.apiKey);
+    form.append('timestamp', String(signed.timestamp));
+    form.append('folder', signed.folder);
+    form.append('allowed_formats', signed.allowedFormats);
+    form.append('signature', signed.signature);
 
-  const uploadUrl = 'https://api.cloudinary.com/v1_1/'
-    + encodeURIComponent(signed.cloudName) + '/auto/upload';
-  const response = await fetch(uploadUrl, { method: 'POST', body: form });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.secure_url || !result.public_id) {
-    throw new Error(result.error?.message || 'O Cloudinary não concluiu o envio do comprovante.');
+    const uploadUrl = 'https://api.cloudinary.com/v1_1/'
+      + encodeURIComponent(signed.cloudName) + '/auto/upload';
+    stage = 'cloudinary.upload';
+    const response = await fetch(uploadUrl, { method: 'POST', body: form });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.secure_url || !result.public_id) {
+      throw new Error(result.error?.message || 'O Cloudinary não concluiu o envio do comprovante.');
+    }
+    return {
+      url: result.secure_url,
+      publicId: result.public_id,
+      bytes: result.bytes || preparedFile.size,
+      format: result.format || (preparedFile.type === 'application/pdf' ? 'pdf' : 'jpg')
+    };
+  } catch (error) {
+    console.error('[Granja Modular] uploadComprovante falhou', {
+      code: error?.code || null,
+      message: error?.message || String(error),
+      stage,
+      farmId: safeFarmId || null
+    });
+    throw error;
   }
-  return {
-    url: result.secure_url,
-    publicId: result.public_id,
-    bytes: result.bytes || preparedFile.size,
-    format: result.format || (preparedFile.type === 'application/pdf' ? 'pdf' : 'jpg')
-  };
 }
 
 async function dispatchAlert({ farmId, severity = 'info', title, message, test = false, to }) {
