@@ -84,7 +84,7 @@ function financeDestinationId(flock, fallbackId) {
 function mergeMissingFinanceFields(existing, source) {
   const output = {};
   for (const key of financeFields) {
-    if ((existing[key] === null || existing[key] === undefined)
+    if (!Object.prototype.hasOwnProperty.call(existing, key)
         && source[key] !== null && source[key] !== undefined) {
       output[key] = source[key];
     }
