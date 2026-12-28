@@ -534,6 +534,14 @@ function recordFlockId(record) {
   return safeText(record?.flockId || record?.loteId || record?.lote_id || record?.flock_id);
 }
 
+function canManageFlockDataInCurrentContext() {
+  return activeContext?.isAdmin === true
+    || activeContext?.member?.role === 'operator'
+    || activeContext?.member?.role === 'owner'
+    || Boolean(activeContext?.user?.uid
+      && activeContext?.farm?.ownerId === activeContext.user.uid);
+}
+
 async function queryRecordsForFlock(farmId, flockId, canViewFinancials) {
   const base = collection(db, 'farms', assertFarmId(farmId), 'records');
   const fields = ['flockId', 'loteId', 'lote_id', 'flock_id'];
@@ -667,17 +675,22 @@ const RecordsBridge = {
       const cycleId = Number(lock.cycleId || flock.cycleId || 1);
       const revision = Number(lock.revision || 0);
       const cycleRecord = { ...record, cycleId };
-      transaction.set(lockRef, {
-        tipo: 'manejo',
-        recordLock: true,
-        lockType: 'flock',
-        flockId: id,
-        cycleId,
-        status: 'active',
-        revision: revision + 1,
-        updatedAt: serverTimestamp(),
-        updatedBy: user.uid
-      });
+      // A regra atual permite que membros gravem registros de manejo, mas reserva
+      // a escrita em flocks ao proprietário, operador ou administrador. Membros
+      // comuns preservam a gravação do registro sem tentar alterar o lock protegido.
+      if (canManageFlockDataInCurrentContext()) {
+        transaction.set(lockRef, {
+          tipo: 'manejo',
+          recordLock: true,
+          lockType: 'flock',
+          flockId: id,
+          cycleId,
+          status: 'active',
+          revision: revision + 1,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid
+        });
+      }
       // O ID determinístico evita duplicatas sem precisar ler um registro inexistente.
       transaction.set(recordRef, cycleRecord);
       return { id: recordRef.id, ...data, flockId: id, cycleId, createdAt: new Date().toISOString() };
@@ -724,12 +737,14 @@ const RecordsBridge = {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
       }
       transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
-      transaction.set(lockRef, {
-        tipo: 'manejo', recordLock: true, lockType: 'flock',
-        flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
-        revision: Number(lock.revision || 0) + 1,
-        updatedAt: serverTimestamp(), updatedBy: user.uid
-      });
+      if (canManageFlockDataInCurrentContext()) {
+        transaction.set(lockRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'flock',
+          flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
+          revision: Number(lock.revision || 0) + 1,
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+      }
       return true;
     });
   },
@@ -778,12 +793,14 @@ const RecordsBridge = {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser excluído.');
       }
       transaction.delete(ref);
-      transaction.set(lockRef, {
-        tipo: 'manejo', recordLock: true, lockType: 'flock',
-        flockId, cycleId: currentCycleId, status: 'active',
-        revision: Number(lock.revision || 0) + 1,
-        updatedAt: serverTimestamp(), updatedBy: user.uid
-      });
+      if (canManageFlockDataInCurrentContext()) {
+        transaction.set(lockRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'flock',
+          flockId, cycleId: currentCycleId, status: 'active',
+          revision: Number(lock.revision || 0) + 1,
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+      }
       return true;
     });
   }
