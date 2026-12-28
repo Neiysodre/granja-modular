@@ -5,7 +5,7 @@ function install(){
  if(window.__gmLotesPlusInstalled||!window.GranjaModular||!window.GM4)return;
  window.__gmLotesPlusInstalled=true;
  const GM=window.GranjaModular,S=GM.Services,st=GM.state,C=window.GranjaCloud,$=id=>document.getElementById(id);
- const esc=v=>GM.escapeHtml(String(v??'')),arg=v=>esc(JSON.stringify(String(v??'')));
+ const esc=v=>GM.escapeHtml(String(v??'')),arg=v=>'&quot;'+JSON.stringify(String(v??'')).slice(1,-1).replace(/&/g,'\\u0026').replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/'/g,'\\u0027').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029')+'&quot;';
  const n=v=>{if(v===null||v===undefined||v===''||String(v).trim()==='')return null;const x=Number(v);return Number.isFinite(x)?x:null;};
  const fmt=(v,d=1)=>v===null||v===undefined||!Number.isFinite(v)?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:d});
  const brl=v=>v===null||v===undefined||!Number.isFinite(v)?'—':GM.formatBRL(v);
