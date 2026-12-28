@@ -925,7 +925,10 @@ const FlocksBridge = {
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: flockRef.id, cycleId: 1, status: 'active',
-        revision: Number(flockLock.revision || 0),\n        lastRecordId: safeText(flockLock.lastRecordId || '__initial__'),\n        lastOperation: flockLock.lastOperation || 'create',\n        updatedAt: serverTimestamp(), updatedBy: user.uid
+        revision: Number(flockLock.revision || 0),
+        lastRecordId: safeText(flockLock.lastRecordId || '__initial__'),
+        lastOperation: flockLock.lastOperation || 'create',
+        updatedAt: serverTimestamp(), updatedBy: user.uid
       });
       if (barnRef) {
         const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
@@ -1111,6 +1114,14 @@ const FlocksBridge = {
         throw new Error('Os lançamentos mudaram durante a confirmação. Atualize o Raio-X e tente novamente.');
       }
       const cycleId = Number(lock.cycleId || flock.cycleId || 1);
+      if (!lockSnapshot.exists()) {
+        transaction.set(flockLockRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'flock',
+          flockId: id, cycleId, status: 'active', revision: 0,
+          lastRecordId: '__initial__', lastOperation: 'create',
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+      }
       transaction.update(sourceRef, {
         lifecycleStatus: 'closing',
         lifecycleChangedAt: serverTimestamp(),
@@ -1393,7 +1404,7 @@ const FlocksBridge = {
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: id, cycleId: currentCycleId, status: 'active',
-        revision: Number(lock.revision || 0) + 1,
+        revision: flockLockSnapshot.exists() ? Number(lock.revision || 0) + 1 : 0,
         lastRecordId: safeText(lock.lastRecordId || '__initial__'),
         lastOperation: lock.lastOperation || 'create',
         updatedAt: serverTimestamp(), updatedBy: user.uid
