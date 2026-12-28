@@ -43,9 +43,18 @@ function releaseTimestamp(flock) {
   if (raw instanceof Date) return raw;
   if (raw) {
     const value = String(raw).trim();
-    const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? value + 'T23:59:59-03:00'
-      : value);
+    const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+      const year = Number(dateOnly[1]), month = Number(dateOnly[2]), day = Number(dateOnly[3]);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (date.getUTCFullYear() === year
+          && date.getUTCMonth() === month - 1
+          && date.getUTCDate() === day) {
+        return new Date(Date.UTC(year, month - 1, day + 1, 2, 59, 59));
+      }
+      return null;
+    }
+    const parsed = Date.parse(value);
     if (Number.isFinite(parsed)) return new Date(parsed);
   }
 
@@ -66,7 +75,8 @@ function financeDestinationId(flock, fallbackId) {
   const cycleId = Number(flock.cycleId || 1);
   // Um arquivo já reaberto representa um ciclo passado. Nunca grave seu
   // snapshot como se fosse o financeiro do lote ativo atual.
-  return flock.status === 'reaberto' || Boolean(flock.reopenedAt)
+  return flock.status === 'reaberto'
+      || (flock.status !== 'closed' && flock.status !== 'encerrado' && Boolean(flock.reopenedAt))
     ? originalId + '__cycle_' + cycleId
     : originalId;
 }
@@ -133,7 +143,7 @@ async function migrateArchive(archiveRef) {
     }
 
     let barnOutcome = 'no-barn';
-    if (barnRef && archive.status === 'closed') {
+    if (barnRef && ['closed', 'encerrado'].includes(String(archive.status || '').toLowerCase())) {
       const releaseAt = releaseTimestamp(archive);
       const existingBarn = barnSnapshot?.exists ? barnSnapshot.data() : {};
       const oldUntil = timestampMillis(existingBarn.blockedUntil);
