@@ -654,6 +654,267 @@ const RecordsBridge = {
 
   async add(farmId, data) {
     assertCloudReady();
+    if (!data || !safeText(data.tipo)) throw new Error('Registro precisa informar o tipo.');
+    const user = requireCurrentUser();
+    const safeFarmId = assertFarmId(farmId);
+    const flockId = recordFlockId(data);
+    const recordId = operationDocumentId('op_', data.idempotencyKey);
+    const base = collection(db, 'farms', safeFarmId, 'records');
+    const recordRef = recordId ? doc(base, recordId) : doc(base);
+    const record = {
+      ...data,
+      ...(flockId ? { flockId } : {}),
+      farmId: safeFarmId,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    delete record.idempotencyKey;
+    delete record.recordLock;
+    delete record.lockType;
+
+    if (!flockId) {
+      if (!recordId) {
+        const created = await addDoc(base, record);
+        return { id: created.id, ...data, createdAt: new Date().toISOString() };
+      }
+      return runTransaction(db, async (transaction) => {
+        const previous = await transaction.get(recordRef);
+        if (previous.exists()) return snapshotObject(previous);
+        transaction.set(recordRef, record);
+        return { id: recordRef.id, ...data, createdAt: new Date().toISOString() };
+      });
+    }
+
+    const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
+    const lockRef = flockRecordLockRef(safeFarmId, flockId);
+    return runTransaction(db, async (transaction) => {
+      const reads = [transaction.get(flockRef), transaction.get(lockRef)];
+      if (recordId) reads.push(transaction.get(recordRef));
+      const snapshots = await Promise.all(reads);
+      const flockSnapshot = snapshots[0];
+      const lockSnapshot = snapshots[1];
+      const existingRecord = recordId ? snapshots[2] : null;
+      if (existingRecord?.exists()) return snapshotObject(existingRecord);
+      if (!flockSnapshot.exists()) throw new Error('O lote não está ativo; novos lançamentos foram bloqueados.');
+      const flock = flockSnapshot.data();
+      if (isLifecycleMutationBlocked(flock)) {
+        throw new Error('O lote está encerrado ou em processo de encerramento; novos lançamentos foram bloqueados.');
+      }
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      if (lock.status === 'closed') throw new Error('O ciclo deste lote foi encerrado.');
+      const cycleId = Number(lock.cycleId || flock.cycleId || 1);
+      const revision = Number(lock.revision || 0);
+      const barnName = safeText(flock.galpao || flock.setor);
+      const barnRef = flock.barnLockId
+        ? farmDoc(safeFarmId, 'flocks', safeText(flock.barnLockId))
+        : (barnName ? barnRecordLockRef(safeFarmId, barnName) : null);
+      const mayNormalizeLegacy = canManageFlockDataInCurrentContext();
+      const barnSnapshot = barnRef ? await transaction.get(barnRef) : null;
+      const shouldClaimBarn = Boolean(barnRef && (mayNormalizeLegacy || flock.barnLockId === barnRef.id));
+      const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      if (shouldClaimBarn && barn.activeFlockId && barn.activeFlockId !== flockId) {
+        throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '.');
+      }
+      if (shouldClaimBarn && isVacancyActive(barn)) {
+        const until = barn.blockedUntil?.toDate ? barn.blockedUntil.toDate() : new Date(barn.blockedUntil);
+        throw new Error('Este galpão está em vazio sanitário até ' + until.toLocaleDateString('pt-BR') + '.');
+      }
+      const cycleRecord = { ...record, cycleId };
+      if (mayNormalizeLegacy) {
+        const normalizedFlock = { lifecycleStatus: 'active', cycleId };
+        if (barnRef) normalizedFlock.barnLockId = barnRef.id;
+        transaction.update(flockRef, normalizedFlock);
+        if (barnRef) {
+          transaction.set(barnRef, {
+            tipo: 'manejo', recordLock: true, lockType: 'barn',
+            barnName,
+            revision: Number(barn.revision || 0) + 1,
+            blockedUntil: barn.blockedUntil || null,
+            blockedByFlockId: barn.blockedByFlockId || null,
+            activeFlockId: flockId,
+            updatedAt: serverTimestamp(), updatedBy: user.uid
+          });
+        }
+      }
+      transaction.set(lockRef, {
+        tipo: 'manejo',
+        recordLock: true,
+        lockType: 'flock',
+        flockId,
+        cycleId,
+        status: 'active',
+        lastRecordId: recordRef.id,
+        lastOperation: 'create',
+        revision: revision + 1,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid
+      });
+      transaction.set(recordRef, cycleRecord);
+      return { id: recordRef.id, ...data, flockId, cycleId, createdAt: new Date().toISOString() };
+    });
+  },
+
+  async update(farmId, recordId, data) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const safeFarmId = assertFarmId(farmId);
+    const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
+    return runTransaction(db, async (transaction) => {
+      const recordSnapshot = await transaction.get(ref);
+      if (!recordSnapshot.exists() || recordSnapshot.data().recordLock === true) {
+        throw new Error('Lançamento não encontrado.');
+      }
+      const current = recordSnapshot.data();
+      const safeData = { ...data };
+      delete safeData.recordLock;
+      delete safeData.lockType;
+      const currentFlockId = recordFlockId(current);
+      const requestedFlockId = recordFlockId(safeData);
+      if (requestedFlockId && requestedFlockId !== currentFlockId) {
+        throw new Error('Não é permitido transferir um lançamento entre lotes pela edição.');
+      }
+      if (!currentFlockId) {
+        transaction.update(ref, { ...safeData, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        return true;
+      }
+
+      const flockRef = farmDoc(safeFarmId, 'flocks', currentFlockId);
+      const closedRef = farmDoc(safeFarmId, 'closed_flocks', currentFlockId);
+      const lockRef = flockRecordLockRef(safeFarmId, currentFlockId);
+      const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
+        transaction.get(flockRef),
+        transaction.get(closedRef),
+        transaction.get(lockRef)
+      ]);
+      if (!flockSnapshot.exists()) {
+        if (closedSnapshot.exists()) throw new Error('O histórico de um lote encerrado é imutável.');
+        transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        return true;
+      }
+      const flock = flockSnapshot.data();
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      const currentCycleId = Number(lock.cycleId || flock.cycleId || 1);
+      const recordCycleId = current.cycleId === undefined ? null : Number(current.cycleId);
+      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
+      const legacyRecordIsCurrent = recordCycleId === null
+        && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
+      if (isLifecycleMutationBlocked(flock)
+          || lock.status === 'closed'
+          || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
+        throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
+      }
+      transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
+        lastRecordId: ref.id, lastOperation: 'update',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
+      return true;
+    });
+  },
+
+  async remove(farmId, recordId) {
+    assertCloudReady();
+    const user = requireCurrentUser();
+    const safeFarmId = assertFarmId(farmId);
+    const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
+    return runTransaction(db, async (transaction) => {
+      const recordSnapshot = await transaction.get(ref);
+      if (!recordSnapshot.exists()) return true;
+      const current = recordSnapshot.data();
+      if (current.recordLock === true) {
+        throw new Error('Registro técnico interno não pode ser excluído pela tela de lançamentos.');
+      }
+      const flockId = recordFlockId(current);
+      if (!flockId) {
+        transaction.delete(ref);
+        return true;
+      }
+
+      const flockRef = farmDoc(safeFarmId, 'flocks', flockId);
+      const closedRef = farmDoc(safeFarmId, 'closed_flocks', flockId);
+      const lockRef = flockRecordLockRef(safeFarmId, flockId);
+      const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
+        transaction.get(flockRef),
+        transaction.get(closedRef),
+        transaction.get(lockRef)
+      ]);
+      if (!flockSnapshot.exists()) {
+        if (closedSnapshot.exists()) {
+          throw new Error('O histórico de um lote encerrado é preservado e não pode ser excluído.');
+        }
+        transaction.delete(ref);
+        return true;
+      }
+      const flock = flockSnapshot.data();
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      const currentCycleId = Number(lock.cycleId || flock.cycleId || 1);
+      const recordCycleId = current.cycleId === undefined ? null : Number(current.cycleId);
+      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
+      const legacyRecordIsCurrent = recordCycleId === null
+        && (!cycleStartedAt || timestampToMillis(current.createdAt) >= cycleStartedAt);
+      if (isLifecycleMutationBlocked(flock)
+          || lock.status === 'closed'
+          || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
+        throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser excluído.');
+      }
+      transaction.delete(ref);
+      transaction.set(lockRef, {
+        tipo: 'manejo', recordLock: true, lockType: 'flock',
+        flockId, cycleId: currentCycleId, status: 'active',
+        lastRecordId: ref.id, lastOperation: 'delete',
+        revision: Number(lock.revision || 0) + 1,
+        updatedAt: serverTimestamp(), updatedBy: user.uid
+      });
+      return true;
+    });
+  }
+};
+
+const FlocksBridge = {
+  async list(farmId) {
+    assertCloudReady();
+    const safeFarmId = assertFarmId(farmId);
+    const result = await getDocs(query(
+      collection(db, 'farms', safeFarmId, 'flocks'),
+      orderBy('createdAt', 'desc')
+    ));
+    const flocks = docsArray(result).filter((flock) =>
+      !String(flock.id || '').startsWith('__barn_lock__')
+      && !String(flock.id || '').startsWith('__flock_lock__')
+    );
+    const mayReadFinancials = canViewFinancialsInCurrentContext();
+    if (!mayReadFinancials || !flocks.length) {
+      return flocks.map((flock) => {
+        const safeFlock = { ...flock };
+        ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => {
+          delete safeFlock[key];
+        });
+        return safeFlock;
+      });
+    }
+
+    const settled = await Promise.all(flocks.map(async (flock) => {
+      const finance = snapshotObject(await getDoc(
+        farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.id))
+      )) || {};
+      const reopenedAt = timestampToMillis(flock.reopenedAt);
+      const financeUpdatedAt = timestampToMillis(finance.updatedAt);
+      const financeCycleMatches = finance.cycleId !== undefined
+        && Number(finance.cycleId) === Number(flock.cycleId || 1);
+      const hasCurrentCycleFinance = reopenedAt
+        ? financeUpdatedAt > reopenedAt
+        : (financeCycleMatches || (!flock.cycleStartedAt && !finance.cycleId));
+      return { ...flock, ...(hasCurrentCycleFinance ? finance : {}) };
+    }));
+    return settled;
+  },
+
+  async add(farmId, data) {
+    assertCloudReady();
     const user = requireCurrentUser();
     const safeFarmId = assertFarmId(farmId);
     const operationId = operationDocumentId('flock_', data?.idempotencyKey);
@@ -668,9 +929,7 @@ const RecordsBridge = {
     delete source.expenses;
     delete source.realizedBalance;
     delete source.totalCost;
-    if (!Number.isFinite(initialCost) || initialCost < 0) {
-      throw new Error('Custo inicial inválido.');
-    }
+    if (!Number.isFinite(initialCost) || initialCost < 0) throw new Error('Custo inicial inválido.');
     if (initialCost > 0 && !canViewFinancialsInCurrentContext()) {
       throw new Error('Seu acesso não permite lançar o custo inicial do lote.');
     }
@@ -693,7 +952,7 @@ const RecordsBridge = {
       const flockLockSnapshot = snapshots[2];
       const acquisitionSnapshot = acquisitionRef ? snapshots[3] : null;
       if (acquisitionSnapshot?.exists()) {
-        throw new Error('Já existe um lançamento de aquisição com esta chave de operação; atualize a lista de lotes.');
+        throw new Error('Já existe uma despesa de aquisição com esta chave; atualize a lista de lotes.');
       }
       const barn = barnSnapshot.exists() ? barnSnapshot.data() : {};
       if (barn.activeFlockId && barn.activeFlockId !== flockRef.id) {
@@ -724,9 +983,7 @@ const RecordsBridge = {
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: flockRef.id, cycleId: 1, status: 'active',
-        revision: 0,
-        lastRecordId: '__initial__',
-        lastOperation: 'create',
+        revision: 0, lastRecordId: '__initial__', lastOperation: 'create',
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
       transaction.set(barnRef, {
@@ -756,11 +1013,7 @@ const RecordsBridge = {
           updatedAt: serverTimestamp()
         };
         transaction.set(acquisitionRef, expense);
-        acquisitionRecord = {
-          id: acquisitionRef.id,
-          ...expense,
-          createdAt: new Date().toISOString()
-        };
+        acquisitionRecord = { id: acquisitionRef.id, ...expense, createdAt: new Date().toISOString() };
       }
       return {
         id: flockRef.id,
@@ -787,13 +1040,13 @@ const RecordsBridge = {
     const currentProfile = safeText(selectedFlock.perfil || 'poedeiras');
     if (requestedProfile && requestedProfile !== currentProfile) {
       if (!canViewFinancialsInCurrentContext()) {
-        throw new Error('O perfil do lote não pode ser alterado sem acesso ao histórico completo de lançamentos.');
+        throw new Error('O perfil não pode ser alterado sem acesso ao histórico completo do lote.');
       }
       const cycleLockRef = flockRecordLockRef(safeFarmId, id);
       const lockBefore = await getDoc(cycleLockRef);
       const linked = await queryRecordsForFlock(safeFarmId, id, true);
       if (linked.length) {
-        throw new Error('O perfil não pode ser alterado porque já existem lançamentos vinculados ao lote.');
+        throw new Error('O perfil não pode ser alterado porque há lançamentos vinculados a este lote.');
       }
       profileGuard = {
         exists: lockBefore.exists(),
@@ -809,7 +1062,7 @@ const RecordsBridge = {
       const cycleLockSnapshot = profileGuard ? await transaction.get(cycleLockRef) : null;
       if (profileGuard && (cycleLockSnapshot.exists() !== profileGuard.exists
           || Number(cycleLockSnapshot.exists() ? cycleLockSnapshot.data().revision || 0 : 0) !== profileGuard.revision)) {
-        throw new Error('Foram registrados lançamentos durante a edição. O perfil foi mantido; atualize o lote.');
+        throw new Error('Novos lançamentos foram registrados durante a edição. O perfil permaneceu inalterado; atualize o lote.');
       }
       const newBarnName = safeText(data?.galpao || data?.setor || current.galpao || current.setor);
       const newBarnRef = current.barnLockId && newBarnName === safeText(current.galpao || current.setor)
@@ -823,9 +1076,9 @@ const RecordsBridge = {
       const lockSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
       const oldBarnKey = oldBarnRef?.path || '';
       const newBarnKey = newBarnRef?.path || '';
-      const barnByPath = new Map(refs.map((ref, index) => [ref.path, lockSnapshots[index]]));
+      const lockByPath = new Map(refs.map((ref, index) => [ref.path, lockSnapshots[index]]));
       if (newBarnRef) {
-        const destinationSnapshot = barnByPath.get(newBarnRef.path);
+        const destinationSnapshot = lockByPath.get(newBarnRef.path);
         const destination = destinationSnapshot?.exists() ? destinationSnapshot.data() : {};
         if (destination.activeFlockId && destination.activeFlockId !== id) {
           throw new Error('Este galpão já está ocupado por outro lote.');
@@ -834,7 +1087,12 @@ const RecordsBridge = {
           throw new Error('Este galpão ainda está em vazio sanitário; a edição não pode transferir o lote para ele.');
         }
       }
-      const safePatch = { ...data, lifecycleStatus: 'active', cycleId: Number(current.cycleId || 1), financiallySanitized: true };
+      const safePatch = {
+        ...data,
+        lifecycleStatus: 'active',
+        cycleId: Number(current.cycleId || 1),
+        financiallySanitized: true
+      };
       if (newBarnRef) safePatch.barnLockId = newBarnRef.id;
       else delete safePatch.barnLockId;
       ['custoAquisicao', 'sales', 'expenses', 'realizedBalance', 'totalCost'].forEach((key) => { delete safePatch[key]; });
@@ -1068,7 +1326,10 @@ const RecordsBridge = {
       let taskPayload = null;
 
       await runTransaction(db, async (transaction) => {
-        const finalReads = [transaction.get(sourceRef), transaction.get(flockLockRef), transaction.get(closedRef), transaction.get(taskRef)];
+        const finalReads = [
+          transaction.get(sourceRef), transaction.get(flockLockRef),
+          transaction.get(closedRef), transaction.get(taskRef)
+        ];
         if (barnRef) finalReads.push(transaction.get(barnRef));
         const finalSnapshots = await Promise.all(finalReads);
         const [sourceSnapshot, lockSnapshot, previousArchiveSnapshot, taskSnapshot] = finalSnapshots;
@@ -1367,6 +1628,168 @@ const RecordsBridge = {
       sanitationCancellationWarning = safeText(error?.message || 'Não foi possível cancelar todas as tarefas sanitárias antigas.');
     }
     return { ...reopened, sanitationCancellationWarning };
+  },
+
+  async recoverLifecycle(farmId, flockId) {
+    assertCloudReady();
+    const safeFarmId = assertFarmId(farmId);
+    const id = safeText(flockId);
+    const user = requireCurrentUser();
+    if (!(activeContext?.isAdmin === true
+        || (activeContext?.farm?.ownerId && activeContext.farm.ownerId === user.uid))) {
+      throw new Error('Somente o proprietário real ou administrador pode recuperar operações interrompidas.');
+    }
+    const flockRef = farmDoc(safeFarmId, 'flocks', id);
+    const archiveRef = farmDoc(safeFarmId, 'closed_flocks', id);
+    const flockLockRef = flockRecordLockRef(safeFarmId, id);
+    const firstSnapshot = await getDoc(flockRef);
+    if (!firstSnapshot.exists()) {
+      const archiveSnapshot = await getDoc(archiveRef);
+      if (archiveSnapshot.exists() && archiveSnapshot.data().status === 'closed') {
+        return { action: 'finalized', id };
+      }
+      throw new Error('O lote não está mais na coleção ativa; atualize a lista e confira o arquivo.');
+    }
+    const selected = firstSnapshot.data();
+    const state = safeText(selected.lifecycleStatus || 'active').toLowerCase();
+    if (!['closing', 'deleting'].includes(state)) {
+      throw new Error('O lote não está em closing/deleting. O estado atual é ' + (state || 'active') + '.');
+    }
+    const selectedUpdatedAt = timestampToMillis(selected.updatedAt);
+    const userCanSeeAll = canViewFinancialsInCurrentContext();
+
+    if (state === 'closing') {
+      const [archiveSnapshot, lockSnapshot] = await Promise.all([
+        getDoc(archiveRef), getDoc(flockLockRef)
+      ]);
+      const archiveClosed = archiveSnapshot.exists() && archiveSnapshot.data().status === 'closed';
+      const lockClosed = lockSnapshot.exists() && lockSnapshot.data().status === 'closed';
+      if (archiveClosed && lockClosed) {
+        await runTransaction(db, async (transaction) => {
+          const [currentSnapshot, currentArchive, currentLock] = await Promise.all([
+            transaction.get(flockRef), transaction.get(archiveRef), transaction.get(flockLockRef)
+          ]);
+          if (!currentSnapshot.exists()) return;
+          if (currentSnapshot.data().lifecycleStatus !== 'closing'
+              || !currentArchive.exists() || currentArchive.data().status !== 'closed'
+              || !currentLock.exists() || currentLock.data().status !== 'closed') {
+            throw new Error('O estado mudou durante a recuperação; nada foi alterado.');
+          }
+          transaction.delete(flockRef);
+        });
+        return { action: 'finalized', id };
+      }
+      if (archiveClosed !== lockClosed) {
+        throw new Error('O lote e o arquivo estão inconsistentes. A recuperação automática foi interrompida para proteger o histórico.');
+      }
+      await runTransaction(db, async (transaction) => {
+        const [currentSnapshot, currentArchive, currentLock] = await Promise.all([
+          transaction.get(flockRef), transaction.get(archiveRef), transaction.get(flockLockRef)
+        ]);
+        if (!currentSnapshot.exists()) throw new Error('O lote já foi removido por outra sessão.');
+        const current = currentSnapshot.data();
+        if (current.lifecycleStatus !== 'closing'
+            || timestampToMillis(current.updatedAt) !== selectedUpdatedAt
+            || (currentArchive.exists() && currentArchive.data().status === 'closed')) {
+          throw new Error('O estado do lote mudou; atualize a tela antes de recuperar.');
+        }
+        transaction.update(flockRef, {
+          lifecycleStatus: 'active',
+          lifecycleChangedAt: serverTimestamp(),
+          lifecycleChangedBy: user.uid,
+          updatedAt: serverTimestamp()
+        });
+        if (currentLock.exists() && currentLock.data().status !== 'active') {
+          const lock = currentLock.data();
+          transaction.update(flockLockRef, {
+            status: 'active',
+            revision: Number(lock.revision || 0) + 1,
+            lastRecordId: safeText(lock.lastRecordId || '__initial__'),
+            lastOperation: lock.lastOperation || 'create',
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
+          });
+        }
+      });
+      return { action: 'reverted', id };
+    }
+
+    const linked = await queryRecordsForFlock(safeFarmId, id, userCanSeeAll);
+    if (linked.length) {
+      await runTransaction(db, async (transaction) => {
+        const current = await transaction.get(flockRef);
+        if (!current.exists() || current.data().lifecycleStatus !== 'deleting'
+            || timestampToMillis(current.data().updatedAt) !== selectedUpdatedAt) {
+          throw new Error('O lote mudou durante a recuperação; atualize e tente novamente.');
+        }
+        transaction.update(flockRef, {
+          lifecycleStatus: 'active',
+          lifecycleChangedAt: serverTimestamp(),
+          lifecycleChangedBy: user.uid,
+          updatedAt: serverTimestamp()
+        });
+      });
+      return { action: 'reverted', id, linkedRecords: linked.length };
+    }
+
+    const barnName = safeText(selected.galpao || selected.setor);
+    const barnRef = selected.barnLockId
+      ? farmDoc(safeFarmId, 'flocks', safeText(selected.barnLockId))
+      : (barnName ? barnRecordLockRef(safeFarmId, barnName) : null);
+    const markerRef = lifecycleLockRef(safeFarmId, 'flock_' + id);
+    const reads = [
+      transaction => transaction.get(flockRef),
+      transaction => transaction.get(archiveRef),
+      transaction => transaction.get(flockLockRef),
+      transaction => transaction.get(markerRef)
+    ];
+    if (barnRef) reads.push(transaction => transaction.get(barnRef));
+    await runTransaction(db, async (transaction) => {
+      const snapshots = await Promise.all(reads.map(read => read(transaction)));
+      const [currentSnapshot, archiveSnapshot, lockSnapshot, markerSnapshot] = snapshots;
+      const barnSnapshot = barnRef ? snapshots[4] : null;
+      if (!currentSnapshot.exists() || currentSnapshot.data().lifecycleStatus !== 'deleting'
+          || timestampToMillis(currentSnapshot.data().updatedAt) !== selectedUpdatedAt) {
+        throw new Error('O lote mudou durante a recuperação; atualize e tente novamente.');
+      }
+      if (archiveSnapshot.exists() && archiveSnapshot.data().status === 'closed') {
+        throw new Error('O lote foi encerrado; a exclusão foi cancelada para preservar o arquivo.');
+      }
+      if (markerSnapshot.exists()) throw new Error('Já existe um marcador de exclusão. Atualize o lote antes de tentar novamente.');
+      const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      if (barn.activeFlockId && barn.activeFlockId !== id) {
+        throw new Error('O galpão agora está vinculado a outro lote; a recuperação não apagará esse vínculo.');
+      }
+      transaction.set(markerRef, {
+        action: 'delete_active_flock',
+        flockId: id,
+        expectedUpdatedAt: currentSnapshot.data().updatedAt,
+        status: 'complete',
+        deletedBy: user.uid,
+        deletedAt: serverTimestamp()
+      });
+      transaction.delete(flockRef);
+      if (barnRef && barnSnapshot?.exists()) {
+        transaction.update(barnRef, {
+          activeFlockId: null,
+          revision: Number(barn.revision || 0) + 1,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid
+        });
+      }
+      if (lockSnapshot.exists()) {
+        const lock = lockSnapshot.data();
+        transaction.update(flockLockRef, {
+          status: 'deleted',
+          revision: Number(lock.revision || 0) + 1,
+          lastRecordId: safeText(lock.lastRecordId || '__initial__'),
+          lastOperation: lock.lastOperation || 'create',
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid
+        });
+      }
+    });
+    return { action: 'deleted', id };
   },
 
   async removeClosed(farmId, flockId) {
