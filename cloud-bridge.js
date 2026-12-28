@@ -1133,8 +1133,12 @@ const FlocksBridge = {
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
       const taskSnapshots = actualBarnRef ? relatedSnapshots.slice(1) : relatedSnapshots;
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-      if (barn.blockedByFlockId && barn.blockedByFlockId !== id && isVacancyActive(barn)) {
-        throw new Error('O galpão está em vazio sanitário por outro lote; não é possível reabrir este ciclo nele.');
+      if (actualBarnRef && isVacancyActive(barn)) {
+        const blocked = barn.blockedUntil;
+        const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
+        throw new Error('O galpão ainda está em vazio sanitário até '
+          + blockedDate.toLocaleDateString('pt-BR')
+          + '. Aguarde a liberação antes de reabrir o lote.');
       }
 
       // Todas as leituras da transação terminam antes da primeira escrita.
