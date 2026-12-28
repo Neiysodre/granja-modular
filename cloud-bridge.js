@@ -1419,6 +1419,9 @@ const FlocksBridge = {
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
       const taskSnapshot = actualBarnRef ? relatedSnapshots[1] : relatedSnapshots[0];
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
+      if (!barnSnapshot?.exists()) {
+        throw new Error('O lock sanitário deste galpão não foi migrado. Conclua a migração de dados antes de reabrir o lote.');
+      }
       if (barn.activeFlockId && barn.activeFlockId !== id) {
         throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '. Não é possível reabrir este ciclo nele.');
       }
