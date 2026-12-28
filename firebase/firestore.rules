@@ -99,6 +99,9 @@ service cloud.firestore {
     function barnLockPath(farmId, barnLockId) {
       return /databases/$(database)/documents/farms/$(farmId)/flocks/$(barnLockId);
     }
+    function financePath(farmId, flockId) {
+      return /databases/$(database)/documents/farms/$(farmId)/closed_flock_finance/$(flockId);
+    }
     function archivePath(farmId, flockId) {
       return /databases/$(database)/documents/farms/$(farmId)/closed_flocks/$(flockId);
     }
@@ -398,6 +401,15 @@ service cloud.firestore {
         && getAfter(markerPath).data.deletedBy == request.auth.uid
         && !existsAfter(archivePath(farmId, flockId));
     }
+    function legacyCloseCanDeleteEmptyFinance(farmId, flockId) {
+      return canManageFlockData(farmId)
+        && !canViewFinancials(farmId)
+        && legacyCloseTransition(farmId, flockId)
+        && !exists(financePath(farmId, flockId))
+        && existsAfter(archivePath(farmId, flockId))
+        && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
+        && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data);
+    }
     function legacyCloseTransition(farmId, flockId) {
       let legacyFlock = get(flockPath(farmId, flockId)).data;
       return exists(flockPath(farmId, flockId))
@@ -607,7 +619,8 @@ service cloud.firestore {
             && legacyCloseTransition(farmId, flockId)
             && existsAfter(archivePath(farmId, flockId))
             && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
-            && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data));
+            && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data))
+          || legacyCloseCanDeleteEmptyFinance(farmId, flockId);
       }
       match /lifecycle_locks/{lockId} {
         allow read: if canManageFlockData(farmId);
