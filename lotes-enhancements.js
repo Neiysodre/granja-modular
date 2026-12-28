@@ -195,6 +195,9 @@ function install(){
   body.append(chartSection);
   const timelineSection=make('section','space-y-2');timelineSection.append(make('h3','text-sm font-bold','Linha do tempo'));
   const timelineItems=m.rows.map(record=>({d:rdate(record),title:record.titulo||record.tipo||'Registro',detail:record.detalhe||'',type:record.tipo||'registro'}));
+  (f.closureHistory||[]).forEach(item=>timelineItems.push({d:dt(item.dataEncerramento||item.closedAt),title:'Encerramento anterior do ciclo',detail:[item.motivoEncerramento,item.observacaoEncerramento].filter(Boolean).join(' · ')||'Encerramento registrado e posteriormente reativado.',type:'histórico'}));
+  const previousReopen=(st.closedFlocks||[]).find(item=>String(item.id)===id(f)&&item.status==='reaberto');
+  if(previousReopen)timelineItems.push({d:dt(previousReopen.dataEncerramento||previousReopen.closedAt),title:'Encerramento desfeito',detail:[previousReopen.motivoEncerramento,previousReopen.observacaoEncerramento].filter(Boolean).join(' · ')||'O mesmo grupo de aves foi reativado.',type:'histórico'});
   (st.sanitary||[]).filter(item=>String(item.flockId||'')===id(f)&&(!item.cycleId||String(item.cycleId)===String(f.cycleId||1))).forEach(item=>timelineItems.push({d:dt(item.date),title:item.title||'Evento sanitário',detail:item.notes||'',type:'sanitário'}));
   timelineItems.sort((a,b)=>(b.d||new Date(0))-(a.d||new Date(0)));
   if(!timelineItems.length)timelineSection.append(make('p','text-xs text-slate-500','Sem eventos vinculados.'));
@@ -293,7 +296,7 @@ function install(){
    const keep=(st.registros||[]).filter(record=>String(recId(record)||'')!==String(id));
    st.registros=[...keep,...snapshot.records];
    let current=getLot(id)||f,m=calc(current),end=new Date(),release=new Date(end.getFullYear(),end.getMonth(),end.getDate()+daysCount);
-   let summary={linkedRecords:m.rows.length,mortality:m.deaths,birdsDiscarded:m.discard,birdsSold:m.soldBirds,eggsGood:sumKeys(m.rows,['ovosBons']),eggsBroken:sumKeys(m.rows,['ovosQuebrados']),eggsDirty:sumKeys(m.rows,['ovosSujos']),productionKg:m.outputKg,avesVivasFinal:m.live,viabilidadeFinalPct:m.viability,dataEncerramento:iso(end),motivoEncerramento:reason,observacaoEncerramento:obs,vazioSanitarioDias:daysCount,dataLiberacaoGalpao:iso(release),recordsRevision:snapshot.revision,cycleId:snapshot.cycleId,flockUpdatedAt:snapshot.flockUpdatedAt};
+   let summary={...(m.canFin?{linkedRecords:m.rows.length}:{linkedOperationalRecords:m.rows.length}),mortality:m.deaths,birdsDiscarded:m.discard,birdsSold:m.soldBirds,eggsGood:sumKeys(m.rows,['ovosBons']),eggsBroken:sumKeys(m.rows,['ovosQuebrados']),eggsDirty:sumKeys(m.rows,['ovosSujos']),productionKg:m.outputKg,avesVivasFinal:m.live,viabilidadeFinalPct:m.viability,dataEncerramento:iso(end),motivoEncerramento:reason,observacaoEncerramento:obs,vazioSanitarioDias:daysCount,dataLiberacaoGalpao:iso(release),recordsRevision:snapshot.revision,cycleId:snapshot.cycleId,flockUpdatedAt:snapshot.flockUpdatedAt};
    if(m.canFin){summary.sales=m.sales;summary.expenses=m.expenses;summary.realizedBalance=m.balance;}
    const result=await C.FlocksBridge.close(st.farmId,String(id),summary);
    st.lotes=st.lotes.filter(x=>String(x.id)!==String(id));
