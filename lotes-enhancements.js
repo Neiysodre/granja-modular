@@ -105,7 +105,7 @@ function install(){
    let w=n(r.pesoMedioG)??(n(r.pesoMedioKg)!==null?n(r.pesoMedioKg)*1000:null);if(w>0&&d)weights.push({date:d,grams:w,birds:n(r.avesAvaliadas)??live??initial,uniformity:n(r.uniformidadePct)});
    let kg=n(r.pesoProduzidoKg);if(kg!==null&&kg>=0)outputKg+=kg;
   });
-  const lossRows=[...lossByDate.values()].sort((a,b)=>a.date-b.date),currentBirdCount=live;
+  const lossRows=[...lossByDate.values()].sort((a,b)=>a.date-b.date),currentBirdCount=live!==null?live:n(f.avesAtuais??f.qtdAvesAtuais);
   const lossesBetween=(afterDate,throughDate)=>lossRows.filter(x=>(!afterDate||x.date>afterDate)&&(!throughDate||x.date<=throughDate)).reduce((sum,x)=>sum+x.deaths+x.discard,0);
   const birdsOnDate=date=>initial!==null?Math.max(0,initial-lossesBetween(null,date)):currentBirdCount!==null?Math.max(0,currentBirdCount+lossesBetween(date,null)):null;
   const eRows=[...eggsBy.values()].sort((a,b)=>a.date-b.date);eRows.forEach(row=>{row.live=birdsOnDate(row.date);});
