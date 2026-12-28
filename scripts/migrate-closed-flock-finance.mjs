@@ -149,7 +149,9 @@ async function migrateArchive(archiveRef) {
         blockedByFlockId: keepOld
           ? (existingBarn.blockedByFlockId || String(archive.originalId || archiveRef.id))
           : (releaseAt ? String(archive.originalId || archiveRef.id) : (existingBarn.blockedByFlockId || null)),
-        activeFlockId: existingBarn.activeFlockId || null,
+        activeFlockId: existingBarn.activeFlockId === String(archive.originalId || archiveRef.id)
+          ? null
+          : (existingBarn.activeFlockId || null),
         updatedAt: FieldValue.serverTimestamp(),
         updatedBy: 'firebase-admin-barn-migration'
       }, { merge: true });
