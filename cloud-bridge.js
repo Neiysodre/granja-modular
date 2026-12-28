@@ -691,7 +691,14 @@ const FlocksBridge = {
       const finance = await getDoc(farmDoc(safeFarmId, 'closed_flock_finance', safeText(flock.originalId || flock.id)));
       return { flock, finance: snapshotObject(finance) || {} };
     }));
-    return settled.map(({ flock, finance }) => ({ ...flock, ...finance }));
+    return settled.map(({ flock, finance }) => {
+      // Ao reabrir e encerrar novamente sem permissão financeira, não reapresentar
+      // o resumo financeiro do ciclo anterior como se pertencesse ao ciclo atual.
+      const reopenedAt = timestampToMillis(flock.reopenedAt);
+      const financeUpdatedAt = timestampToMillis(finance.updatedAt);
+      const hasCurrentCycleFinance = !reopenedAt || financeUpdatedAt > reopenedAt;
+      return { ...flock, ...(hasCurrentCycleFinance ? finance : {}) };
+    });
   }
 };
 
