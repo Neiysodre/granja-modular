@@ -115,9 +115,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/farms/$(farmId)/settings/lot_lifecycle_migration;
     }
     function lotLifecycleMigrationReady(farmId) {
-      return exists(lotLifecycleMigrationPath(farmId))
-        && get(lotLifecycleMigrationPath(farmId)).data.get('status', '') == 'complete'
-        && get(lotLifecycleMigrationPath(farmId)).data.get('version', 0) == 1;
+      // Granjas criadas desde 28/12/2026 começam sem snapshots/locks legados.
+      // Granjas anteriores só liberam galpões após o marcador escrito pelo script.
+      return (exists(farmPath(farmId))
+          && get(farmPath(farmId)).data.get('createdAt', timestamp.date(1970, 1, 1))
+            >= timestamp.date(2026, 12, 28))
+        || (exists(lotLifecycleMigrationPath(farmId))
+          && get(lotLifecycleMigrationPath(farmId)).data.get('status', '') == 'complete'
+          && get(lotLifecycleMigrationPath(farmId)).data.get('version', 0) == 1);
     }
     function linkedFlockId(data) {
       let flockId = data.get('flockId', '');
