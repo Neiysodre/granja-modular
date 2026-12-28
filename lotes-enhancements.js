@@ -16,7 +16,7 @@ function install(){
  const id=f=>String(f?.id??''),closed=f=>['closed','encerrado'].includes(String(f?.status||'').toLowerCase()),active=f=>!closed(f);
  const profile=f=>String(f?.perfil||st.profile||'poedeiras').toLowerCase()==='corte'?'corte':'poedeiras';
  const financeAllowed=()=>st.isAdmin===true||st.member?.role==='owner'||st.member?.canViewFinancials===true;
- const recId=r=>r&&(r.flockId??r.loteId??r.lote_id??r.flock_id),records=f=>(st.registros||[]).filter(r=>String(recId(r)??'')===id(f));
+ const recId=r=>r&&(r.flockId||r.loteId||r.lote_id||r.flock_id),records=f=>(st.registros||[]).filter(r=>String(recId(r)??'')===id(f));
  const entry=f=>dt(f?.dataAlojamento||f?.entrada||f?.startDate),arrival=f=>Math.max(1,Math.floor(n(f?.idadeNaChegadaDias??f?.idadeChegadaDias??f?.idadeInicialDias)??1));
  const age=f=>{let a=entry(f);if(!a)return null;let b=closed(f)?(dt(f.dataEncerramento||f.closedAt)||new Date()):new Date();return Math.max(1,days(a,b)+arrival(f));};
  const phase=(p,d)=>d===null?'Idade não informada':p==='poedeiras'?(d<=42?'Cria':d<=125?'Recria':d<=146?'Pré-postura':d<=504?'Postura':'Pós-pico / descarte'):(d<=7?'Pré-inicial':d<=21?'Inicial':d<=35?'Crescimento':'Terminação / abate');
