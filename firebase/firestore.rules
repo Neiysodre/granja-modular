@@ -384,7 +384,12 @@ service cloud.firestore {
         allow create, update: if canManageFlockData(farmId)
           || (flockId.matches('^__flock_lock__.+$')
             && canWriteMemberFlockLock(farmId, flockId));
-        allow delete: if canDeleteActiveFlock(farmId, flockId);
+        allow delete: if canDeleteActiveFlock(farmId, flockId)
+          || (canManageFlockData(farmId)
+            && legacyCloseTransition(farmId, flockId)
+            && existsAfter(archivePath(farmId, flockId))
+            && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
+            && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data));
       }
       match /sanitary/{itemId} {
         allow read: if isAdmin() || isFarmMember(farmId);
@@ -440,7 +445,12 @@ service cloud.firestore {
           && canViewFinancials(farmId)
           && existsAfter(archivePath(farmId, flockId))
           && getAfter(archivePath(farmId, flockId)).data.status == 'closed';
-        allow delete: if archiveDeleteMarkerExists(farmId, flockId);
+        allow delete: if archiveDeleteMarkerExists(farmId, flockId)
+          || (canManageFlockData(farmId)
+            && legacyCloseTransition(farmId, flockId)
+            && existsAfter(archivePath(farmId, flockId))
+            && getAfter(archivePath(farmId, flockId)).data.status == 'closed'
+            && publicArchiveFinanceIsSafe(getAfter(archivePath(farmId, flockId)).data));
       }
       match /lifecycle_locks/{lockId} {
         allow read: if canManageFlockData(farmId);
