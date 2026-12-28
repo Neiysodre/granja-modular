@@ -535,9 +535,10 @@ function recordFlockId(record) {
 }
 
 function canManageFlockDataInCurrentContext() {
+  // Mantém o mesmo critério de canManageFlockData das regras Firestore:
+  // administrador, ownerId da granja ou membro com papel operator.
   return activeContext?.isAdmin === true
     || activeContext?.member?.role === 'operator'
-    || activeContext?.member?.role === 'owner'
     || Boolean(activeContext?.user?.uid
       && activeContext?.farm?.ownerId === activeContext.user.uid);
 }
