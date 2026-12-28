@@ -617,13 +617,6 @@ function recordClosureVersion(record) {
   };
 }
 
-function isVacancyActive(lockData) {
-  if (!lockData?.blockedUntil) return false;
-  const value = lockData.blockedUntil instanceof Date
-    ? lockData.blockedUntil.getTime()
-    : timestampToMillis(lockData.blockedUntil);
-  return value > Date.now();
-}
 
 function releaseDateMillis(value) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
