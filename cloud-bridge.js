@@ -894,7 +894,8 @@ const FlocksBridge = {
         });
       });
     });
-    return true;
+    const updatedSnapshot = await getDoc(flockRef);
+    return snapshotObject(updatedSnapshot) || true;
   },
 
   async remove(farmId, flockId) {
