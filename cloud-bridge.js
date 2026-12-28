@@ -1263,10 +1263,15 @@ const FlocksBridge = {
     }));
     return settled.map(({ flock, finance }) => {
       // Não atribui ao ciclo atual um resumo financeiro salvo antes da reabertura.
-      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt || flock.reopenedAt);
+      const reopenedAt = timestampToMillis(flock.reopenedAt);
+      const cycleStartedAt = timestampToMillis(flock.cycleStartedAt);
       const financeUpdatedAt = timestampToMillis(finance.updatedAt);
       const financeCycleMatches = finance.cycleId !== undefined && Number(finance.cycleId) === Number(flock.cycleId || 1);
-      const hasCurrentCycleFinance = financeCycleMatches || (!cycleStartedAt || (!finance.cycleId && financeUpdatedAt > cycleStartedAt));
+      // Ao reabrir o mesmo ciclo, um resumo anterior não é reutilizado:
+      // ele só volta a aparecer depois de uma nova gravação financeira.
+      const hasCurrentCycleFinance = reopenedAt
+        ? financeUpdatedAt > reopenedAt
+        : (financeCycleMatches || (!cycleStartedAt && !finance.cycleId));
       return { ...flock, ...(hasCurrentCycleFinance ? finance : {}) };
     });
   }
