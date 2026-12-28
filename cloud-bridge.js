@@ -1352,6 +1352,8 @@ const FlocksBridge = {
       restored.barnLockId = actualBarnRef.id;
       restored.lifecycleStatus = 'active';
       restoredData.barnLockId = actualBarnRef.id;
+      restoredData.lifecycleStatus = 'active';
+      restoredData.financiallySanitized = true;
       const vacancyTaskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + currentCycleId);
       const refs = actualBarnRef ? [actualBarnRef, vacancyTaskRef] : [vacancyTaskRef];
       const relatedSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
