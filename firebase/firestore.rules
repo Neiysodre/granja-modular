@@ -294,7 +294,11 @@ service cloud.firestore {
         : (existsAfter(recordPath(farmId, request.resource.data.lastRecordId))
           && linkedFlockId(getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data)
             == request.resource.data.flockId
-          && getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.tipo == 'manejo');
+          && (
+            getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.tipo == 'manejo'
+            || (canViewFinancials(farmId)
+              && getAfter(recordPath(farmId, request.resource.data.lastRecordId)).data.tipo != 'manejo')
+          ));
     }
     function canWriteMemberFlockLock(farmId, lockDocId) {
       let flockId = request.resource.data.get('flockId', '');
