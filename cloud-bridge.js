@@ -841,9 +841,7 @@ const FlocksBridge = {
       collection(db, 'farms', assertFarmId(farmId), 'flocks'),
       orderBy('createdAt', 'desc')
     ));
-    const mayReadFinancials = activeContext?.isAdmin === true
-      || activeContext?.member?.role === 'owner'
-      || activeContext?.member?.canViewFinancials === true;
+    const mayReadFinancials = canViewFinancialsInCurrentContext();
     return docsArray(result)
       .filter((flock) => !String(flock.id || '').startsWith('__barn_lock__') && !String(flock.id || '').startsWith('__flock_lock__'))
       .map((flock) => {
@@ -1324,6 +1322,8 @@ const FlocksBridge = {
         ? farmDoc(safeFarmId, 'flocks', safeText(data.barnLockId))
         : barnRecordLockRef(safeFarmId, data.galpao || data.setor);
       if (!actualBarnRef) throw new Error('Este lote arquivado não possui galpão/setor. Corrija o cadastro antes de reabri-lo.');
+      restored.barnLockId = actualBarnRef.id;
+      restored.lifecycleStatus = 'active';
       restoredData.barnLockId = actualBarnRef.id;
       const vacancyTaskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + currentCycleId);
       const refs = actualBarnRef ? [actualBarnRef, vacancyTaskRef] : [vacancyTaskRef];
@@ -1345,6 +1345,13 @@ const FlocksBridge = {
         status: 'reaberto',
         reopenedAt: serverTimestamp(),
         reopenedBy: user.uid,
+        // Documentos operacionais são legíveis por membros; custos ficam somente
+        // na subcoleção closed_flock_finance protegida por canViewFinancials.
+        custoAquisicao: null,
+        totalCost: null,
+        sales: null,
+        expenses: null,
+        realizedBalance: null,
         updatedAt: serverTimestamp()
       });
       transaction.set(flockLockRef, {
@@ -1463,11 +1470,7 @@ const FlocksBridge = {
     ));
     const flocks = docsArray(result);
     const mayReadFinancials = includeFinancials === true
-      || (includeFinancials === null && (
-        activeContext?.isAdmin === true
-        || activeContext?.member?.role === 'owner'
-        || activeContext?.member?.canViewFinancials === true
-      ));
+      || (includeFinancials === null && canViewFinancialsInCurrentContext());
     if (!mayReadFinancials || !flocks.length) {
       return flocks.map((flock) => {
         const safeFlock = { ...flock };
