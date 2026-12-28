@@ -799,6 +799,7 @@ const FlocksBridge = {
     const source = { ...(data || {}) };
     delete source.idempotencyKey;
     const barnRef = barnRecordLockRef(safeFarmId, source.galpao || source.setor);
+    if (!barnRef) throw new Error('Informe o galpão ou setor para controlar o vazio sanitário.');
     const flockLockRef = flockRecordLockRef(safeFarmId, flockRef.id);
     return runTransaction(db, async (transaction) => {
       const reads = [transaction.get(flockRef)];
@@ -851,11 +852,12 @@ const FlocksBridge = {
     const safeFarmId = assertFarmId(farmId);
     const id = safeText(flockId);
     const flockRef = farmDoc(safeFarmId, 'flocks', id);
-    const newBarnRef = barnRecordLockRef(safeFarmId, data?.galpao || data?.setor);
     await runTransaction(db, async (transaction) => {
       const currentSnapshot = await transaction.get(flockRef);
       if (!currentSnapshot.exists()) throw new Error('Lote não encontrado.');
       const current = currentSnapshot.data();
+      const newBarnRef = barnRecordLockRef(safeFarmId, data?.galpao || data?.setor || current.galpao || current.setor);
+      if (!newBarnRef) throw new Error('Informe o galpão ou setor deste lote.');
       const oldBarnRef = barnRecordLockRef(safeFarmId, current.galpao || current.setor);
       const refs = [...new Map([oldBarnRef, newBarnRef].filter(Boolean).map((ref) => [ref.path, ref])).values()];
       const lockSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
@@ -934,6 +936,7 @@ const FlocksBridge = {
       const taskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + cycleId);
       const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
       const barnRef = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
+      if (!barnRef) throw new Error('Cadastre o galpão/setor do lote antes de encerrar, para registrar o vazio sanitário.');
       const releaseText = safeText(summary.dataLiberacaoGalpao || summary.releaseDate);
       const releaseDate = releaseText ? new Date(releaseText + 'T23:59:59') : null;
       if (releaseDate && !Number.isFinite(releaseDate.getTime())) throw new Error('Data de liberação do galpão inválida.');
