@@ -1106,7 +1106,7 @@ const FlocksBridge = {
       const data = closedSnapshot.data();
       if (data.status === 'reaberto') throw new Error('Este lote já foi reaberto.');
       const currentCycleId = Number(data.cycleId || 1);
-      const nextCycleId = currentCycleId + 1;
+      // Reabrir desfaz o encerramento do mesmo grupo; não cria novo ciclo nem zera idade/aves.
       const restored = { ...data };
       [
         'status','closedAt','originalId','dataEncerramento','motivoEncerramento',
@@ -1116,13 +1116,12 @@ const FlocksBridge = {
         'realizedBalance','linkedRecords','avesVivasFinal','viabilidadeFinalPct',
         'summaryBasis','recordsRevision'
       ].forEach((key) => { delete restored[key]; });
-      restored.cycleId = nextCycleId;
+      restored.cycleId = currentCycleId;
       const nowDate = new Date();
       const restoredData = {
         ...restored,
         status: 'ativo',
-        cycleId: nextCycleId,
-        cycleStartedAt: serverTimestamp(),
+        cycleId: currentCycleId,
         reopenedAt: serverTimestamp(),
         reopenedBy: user.uid,
         updatedAt: serverTimestamp()
@@ -1135,12 +1134,12 @@ const FlocksBridge = {
       const barnSnapshot = actualBarnRef ? relatedSnapshots[0] : null;
       const taskSnapshots = actualBarnRef ? relatedSnapshots.slice(1) : relatedSnapshots;
       const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-      if (actualBarnRef && isVacancyActive(barn)) {
+      if (actualBarnRef && isVacancyActive(barn) && barn.blockedByFlockId !== id) {
         const blocked = barn.blockedUntil;
         const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
-        throw new Error('O galpão ainda está em vazio sanitário até '
+        throw new Error('O galpão está em vazio sanitário por outro lote até '
           + blockedDate.toLocaleDateString('pt-BR')
-          + '. Aguarde a liberação antes de reabrir o lote.');
+          + '. Não é possível reativar este lote nele.');
       }
 
       // Todas as leituras da transação terminam antes da primeira escrita.
@@ -1153,7 +1152,7 @@ const FlocksBridge = {
       });
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
-        flockId: id, cycleId: nextCycleId, status: 'active',
+        flockId: id, cycleId: currentCycleId, status: 'active',
         revision: Number(lock.revision || 0) + 1,
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
@@ -1162,22 +1161,25 @@ const FlocksBridge = {
           tipo: 'manejo', recordLock: true, lockType: 'barn',
           barnName: safeText(data.galpao || data.setor),
           revision: Number(barn.revision || 0) + 1,
-          blockedUntil: null,
-          blockedByFlockId: null,
+          blockedUntil: barn.blockedByFlockId === id ? null : (barn.blockedUntil || null),
+          blockedByFlockId: barn.blockedByFlockId === id ? null : (barn.blockedByFlockId || null),
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
       }
       taskSnapshots.forEach((taskSnapshot, index) => {
-        if (taskSnapshot.exists() && taskSnapshot.data().type === 'vazio_sanitario' && taskSnapshot.data().status === 'pendente') {
+        if (taskSnapshot.exists()
+            && taskSnapshot.data().type === 'vazio_sanitario'
+            && taskSnapshot.data().status === 'pendente'
+            && (taskSnapshot.data().cycleId === undefined || Number(taskSnapshot.data().cycleId) === currentCycleId)) {
           transaction.update(refs[index + (actualBarnRef ? 1 : 0)], {
             status: 'cancelado',
             cancelledAt: serverTimestamp(),
-            cancelledReason: 'Lote reaberto para novo ciclo.',
+            cancelledReason: 'Encerramento desfeito; o ciclo original foi reativado.',
             updatedAt: serverTimestamp()
           });
         }
       });
-      return { id, ...restored, status: 'ativo', cycleId: nextCycleId, cycleStartedAt: nowDate.toISOString() };
+      return { id, ...restored, status: 'ativo', cycleId: currentCycleId, reopenedAt: nowDate.toISOString() };
     });
   },
 
