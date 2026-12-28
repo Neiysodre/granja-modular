@@ -962,197 +962,318 @@ const FlocksBridge = {
 
   async remove(farmId, flockId) {
     assertCloudReady();
-    await deleteDoc(farmDoc(farmId, 'flocks', safeText(flockId)));
-    return true;
+    const safeFarmId = assertFarmId(farmId);
+    const id = safeText(flockId);
+    if (!id) throw new Error('Identificador do lote inválido.');
+    const user = requireCurrentUser();
+    const flockRef = farmDoc(safeFarmId, 'flocks', id);
+    const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
+    const lockRef = flockRecordLockRef(safeFarmId, id);
+
+    await runTransaction(db, async (transaction) => {
+      const [flockSnapshot, closedSnapshot] = await Promise.all([
+        transaction.get(flockRef), transaction.get(closedRef)
+      ]);
+      if (!flockSnapshot.exists()) throw new Error('Lote ativo não encontrado.');
+      if (closedSnapshot.exists() && closedSnapshot.data().status === 'closed') {
+        throw new Error('Encerre ou reabra o lote antes de remover o cadastro.');
+      }
+      const flock = flockSnapshot.data();
+      if (isLifecycleMutationBlocked(flock)) throw new Error('O lote já está em outra operação de ciclo de vida.');
+      transaction.update(flockRef, {
+        lifecycleStatus: 'deleting',
+        lifecycleChangedAt: serverTimestamp(),
+        lifecycleChangedBy: user.uid,
+        updatedAt: serverTimestamp()
+      });
+    });
+
+    try {
+      // O gate bloqueia clientes antigos antes da consulta; registros vinculados nunca são apagados.
+      const linked = await queryRecordsForFlock(safeFarmId, id, true);
+      if (linked.length) {
+        throw new Error('Este lote possui lançamentos vinculados. Encerre o ciclo para preservar o histórico antes de remover o cadastro.');
+      }
+      const stagedSnapshot = await getDoc(flockRef);
+      if (!stagedSnapshot.exists()) throw new Error('O lote foi removido por outra sessão.');
+      await runTransaction(db, async (transaction) => {
+        const [flockSnapshot, closedSnapshot, lockSnapshot] = await Promise.all([
+          transaction.get(flockRef), transaction.get(closedRef), transaction.get(lockRef)
+        ]);
+        if (!flockSnapshot.exists() || flockSnapshot.data().lifecycleStatus !== 'deleting') {
+          throw new Error('O estado do lote mudou durante a exclusão; atualize a tela.');
+        }
+        if (closedSnapshot.exists() && closedSnapshot.data().status === 'closed') {
+          throw new Error('O lote foi encerrado durante a exclusão e seu histórico foi preservado.');
+        }
+        const markerRef = lifecycleLockRef(safeFarmId, 'flock_' + id);
+        const marker = await transaction.get(markerRef);
+        if (marker.exists()) throw new Error('Este cadastro já possui um marcador de exclusão.');
+        transaction.set(markerRef, {
+          action: 'delete_active_flock',
+          flockId: id,
+          expectedUpdatedAt: flockSnapshot.data().updatedAt,
+          status: 'complete',
+          deletedBy: user.uid,
+          deletedAt: serverTimestamp()
+        });
+        transaction.delete(flockRef);
+        if (lockSnapshot.exists()) {
+          transaction.update(lockRef, {
+            status: 'deleted',
+            revision: Number(lockSnapshot.data().revision || 0) + 1,
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
+          });
+        }
+      });
+      return true;
+    } catch (error) {
+      await runTransaction(db, async (transaction) => {
+        const current = await transaction.get(flockRef);
+        if (current.exists() && current.data().lifecycleStatus === 'deleting') {
+          transaction.update(flockRef, {
+            lifecycleStatus: 'active',
+            lifecycleChangedAt: serverTimestamp(),
+            lifecycleChangedBy: user.uid,
+            updatedAt: serverTimestamp()
+          });
+        }
+      }).catch(() => {});
+      throw error;
+    }
   },
 
   async close(farmId, flockId, summary = {}) {
     assertCloudReady();
     const safeFarmId = assertFarmId(farmId);
     const id = safeText(flockId);
+    if (!id) throw new Error('Identificador do lote inválido.');
+    const user = requireCurrentUser();
     const sourceRef = farmDoc(safeFarmId, 'flocks', id);
     const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
     const flockLockRef = flockRecordLockRef(safeFarmId, id);
-    const user = requireCurrentUser();
-    const canStoreFinancialSummary = activeContext?.isAdmin === true
-      || activeContext?.member?.role === 'owner'
-      || activeContext?.member?.canViewFinancials === true;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const sourceBefore = await getDoc(sourceRef);
-      if (!sourceBefore.exists()) {
-        const archived = await getDoc(closedRef);
-        if (archived.exists() && archived.data().status === 'closed') return { alreadyClosed: true };
-        throw new Error('Lote não encontrado ou já reaberto.');
+    const canStoreFinancialSummary = canViewFinancialsInCurrentContext();
+
+    // Primeiro fecha a porta do ciclo. As regras também rejeitam clientes antigos
+    // que não conhecem revision/lifecycleStatus a partir desta gravação.
+    const staged = await runTransaction(db, async (transaction) => {
+      const [sourceSnapshot, lockSnapshot, archiveSnapshot] = await Promise.all([
+        transaction.get(sourceRef), transaction.get(flockLockRef), transaction.get(closedRef)
+      ]);
+      if (!sourceSnapshot.exists()) {
+        if (archiveSnapshot.exists() && archiveSnapshot.data().status === 'closed') {
+          return { alreadyClosed: true };
+        }
+        throw new Error('Lote não encontrado ou já removido.');
       }
-      const flock = sourceBefore.data();
-      if (summary.flockUpdatedAt && timestampToMillis(summary.flockUpdatedAt) !== timestampToMillis(flock.updatedAt)) {
-        throw new Error('O cadastro do lote mudou durante a confirmação. Atualize o Raio-X e tente encerrar novamente.');
+      const flock = sourceSnapshot.data();
+      if (isClosedFlockStatus(flock.status) || flock.lifecycleStatus === 'deleting') {
+        throw new Error('O lote já foi encerrado ou está sendo removido.');
       }
-      const sourceVersion = timestampToMillis(flock.updatedAt);
-      const cycleLockBefore = await getDoc(flockLockRef);
-      const expectedRevision = Number(cycleLockBefore.exists() ? cycleLockBefore.data().revision || 0 : 0);
-      if (summary.recordsRevision !== undefined && Number(summary.recordsRevision) !== expectedRevision) {
-        throw new Error('Os lançamentos deste lote mudaram durante a confirmação. Confira os indicadores e tente encerrar novamente.');
+      if (summary.flockUpdatedAt
+          && timestampToMillis(summary.flockUpdatedAt) !== timestampToMillis(flock.updatedAt)) {
+        throw new Error('O cadastro do lote mudou durante a confirmação. Atualize o Raio-X.');
       }
-      const cycleId = Number(cycleLockBefore.exists()
-        ? cycleLockBefore.data().cycleId || flock.cycleId || 1
-        : flock.cycleId || 1);
+      const lock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+      const revision = Number(lock.revision || 0);
+      if (summary.recordsRevision !== undefined && Number(summary.recordsRevision) !== revision) {
+        throw new Error('Os lançamentos mudaram durante a confirmação. Atualize o Raio-X e tente novamente.');
+      }
+      const cycleId = Number(lock.cycleId || flock.cycleId || 1);
+      transaction.update(sourceRef, {
+        lifecycleStatus: 'closing',
+        lifecycleChangedAt: serverTimestamp(),
+        lifecycleChangedBy: user.uid,
+        updatedAt: serverTimestamp()
+      });
+      return { cycleId, revision };
+    });
+    if (staged.alreadyClosed) return { alreadyClosed: true };
+
+    try {
+      // A consulta acontece depois do gate; lançamentos legados gravados antes dele
+      // aparecem aqui, e regras novas impedem novas gravações durante o fechamento.
+      const stagedFlockSnapshot = await getDoc(sourceRef);
+      if (!stagedFlockSnapshot.exists() || stagedFlockSnapshot.data().lifecycleStatus !== 'closing') {
+        throw new Error('O lote saiu do estado de fechamento; atualize a tela.');
+      }
+      const flock = stagedFlockSnapshot.data();
+      const cycleId = staged.cycleId;
       const currentRows = (await queryRecordsForFlock(safeFarmId, id, canStoreFinancialSummary))
         .filter((record) => recordCycleMatches(record, flock, cycleId));
+      const currentIds = currentRows.map((record) => String(record.id)).sort();
+      if (Array.isArray(summary.recordIds)) {
+        const expectedIds = [...new Set(summary.recordIds.map(String))].sort();
+        if (JSON.stringify(currentIds) !== JSON.stringify(expectedIds)) {
+          throw new Error('Houve um lançamento novo ou alterado durante a confirmação. Atualize os indicadores antes de encerrar.');
+        }
+      }
+
+      const barnRef = flock.barnLockId
+        ? farmDoc(safeFarmId, 'flocks', safeText(flock.barnLockId))
+        : barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
+      if (!barnRef) throw new Error('Este lote legado não possui galpão/setor válido. Corrija o cadastro antes de encerrar.');
       const taskRef = farmDoc(safeFarmId, 'sanitary', 'void_' + id + '_' + cycleId);
       const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
-      const barnRef = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
-      if (!barnRef) throw new Error('Cadastre o galpão/setor do lote antes de encerrar, para registrar o vazio sanitário.');
       const releaseText = safeText(summary.dataLiberacaoGalpao || summary.releaseDate);
       const releaseDate = releaseText ? new Date(releaseText + 'T23:59:59') : null;
-      if (releaseDate && !Number.isFinite(releaseDate.getTime())) throw new Error('Data de liberação do galpão inválida.');
-      const { sales, expenses, realizedBalance, linkedRecords: clientLinkedRecords, linkedOperationalRecords: clientOperationalCount, ...publicSummary } = summary || {};
+      if (releaseDate && !Number.isFinite(releaseDate.getTime())) {
+        throw new Error('Data de liberação do galpão inválida.');
+      }
+      const {
+        sales, expenses, realizedBalance, recordIds,
+        linkedRecords: clientLinkedRecords, linkedOperationalRecords: clientOperationalCount,
+        ...publicSummary
+      } = summary || {};
       const operationalSummary = {
         ...publicSummary,
         ...(canStoreFinancialSummary
           ? { linkedRecords: currentRows.length, linkedRecordsScope: 'todos' }
           : { linkedOperationalRecords: currentRows.length, linkedRecordsScope: 'manejo_visivel' }),
-        recordsRevision: expectedRevision,
+        recordsRevision: staged.revision,
         cycleId,
-        summaryBasis: 'snapshot Firestore validado pela revisão dos lançamentos do ciclo'
+        summaryBasis: 'consulta Firestore após o bloqueio de escrita do ciclo'
       };
       const closureHistory = Array.isArray(flock.closureHistory) ? [...flock.closureHistory] : [];
       let taskPayload = null;
-      try {
-        await runTransaction(db, async (transaction) => {
-          const refs = [sourceRef, flockLockRef, closedRef, taskRef];
-          if (barnRef) refs.push(barnRef);
-          const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
-          const sourceSnapshot = snapshots[0];
-          const flockLockSnapshot = snapshots[1];
-          const previousArchiveSnapshot = snapshots[2];
-          const taskSnapshot = snapshots[3];
-          const barnSnapshot = barnRef ? snapshots[4] : null;
-          if (!sourceSnapshot.exists()) throw new Error('O lote já foi encerrado por outra sessão.');
-          const currentFlock = sourceSnapshot.data();
-          if (summary.flockUpdatedAt && timestampToMillis(currentFlock.updatedAt) !== sourceVersion) {
-            const conflict = new Error('RETRY_FLOCK_VERSION');
-            conflict.code = 'RETRY_FLOCK_VERSION';
-            throw conflict;
+
+      await runTransaction(db, async (transaction) => {
+        const [sourceSnapshot, lockSnapshot, previousArchiveSnapshot, taskSnapshot, barnSnapshot] = await Promise.all([
+          transaction.get(sourceRef),
+          transaction.get(flockLockRef),
+          transaction.get(closedRef),
+          transaction.get(taskRef),
+          transaction.get(barnRef)
+        ]);
+        if (!sourceSnapshot.exists()) throw new Error('O lote já foi encerrado por outra sessão.');
+        const currentFlock = sourceSnapshot.data();
+        if (currentFlock.lifecycleStatus !== 'closing') {
+          throw new Error('O lote deixou de estar bloqueado para fechamento.');
+        }
+        if (timestampToMillis(currentFlock.updatedAt) !== timestampToMillis(flock.updatedAt)) {
+          throw new Error('O cadastro do lote foi alterado durante o fechamento. Atualize e tente novamente.');
+        }
+        const currentLock = lockSnapshot.exists() ? lockSnapshot.data() : {};
+        const currentRevision = Number(currentLock.revision || 0);
+        const currentCycleId = Number(currentLock.cycleId || currentFlock.cycleId || 1);
+        if (currentRevision !== staged.revision || currentCycleId !== cycleId) {
+          throw new Error('Os lançamentos ou o ciclo mudaram durante o fechamento. Atualize e tente novamente.');
+        }
+        if (safeText(currentFlock.barnLockId || '') !== safeText(flock.barnLockId || '')) {
+          throw new Error('O galpão do lote mudou durante o fechamento.');
+        }
+
+        let history = Array.isArray(currentFlock.closureHistory) ? [...currentFlock.closureHistory] : closureHistory;
+        if (previousArchiveSnapshot.exists()) {
+          const previous = previousArchiveSnapshot.data();
+          if (previous.status === 'reaberto' && previous.closedAt) {
+            history.push({
+              cycleId: previous.cycleId || Math.max(1, cycleId - 1),
+              closedAt: previous.closedAt,
+              dataEncerramento: previous.dataEncerramento || null,
+              motivoEncerramento: previous.motivoEncerramento || '',
+              observacaoEncerramento: previous.observacaoEncerramento || '',
+              vazioSanitarioDias: previous.vazioSanitarioDias || null,
+              dataLiberacaoGalpao: previous.dataLiberacaoGalpao || null,
+              linkedRecords: previous.linkedRecords || 0,
+              avesVivasFinal: previous.avesVivasFinal ?? null,
+              viabilidadeFinalPct: previous.viabilidadeFinalPct ?? null
+            });
+          } else if (previous.status === 'closed') {
+            throw new Error('Este ciclo já foi arquivado por outra sessão.');
           }
-          if (safeText(currentFlock.galpao || currentFlock.setor).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR') !== safeText(flock.galpao || flock.setor).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')) {
-            const conflict = new Error('RETRY_RECORD_REVISION');
-            conflict.code = 'RETRY_RECORD_REVISION';
-            throw conflict;
-          }
-          if (['closed', 'encerrado'].includes(String(currentFlock.status || '').toLowerCase())) {
-            throw new Error('O lote já foi encerrado por outra sessão.');
-          }
-          const currentLock = flockLockSnapshot.exists() ? flockLockSnapshot.data() : {};
-          const currentRevision = Number(currentLock.revision || 0);
-          if (currentRevision !== expectedRevision) {
-            const conflict = new Error('RETRY_RECORD_REVISION');
-            conflict.code = 'RETRY_RECORD_REVISION';
-            throw conflict;
-          }
-          const currentCycleId = Number(currentLock.cycleId || currentFlock.cycleId || 1);
-          if (currentCycleId !== cycleId) {
-            const conflict = new Error('RETRY_RECORD_REVISION');
-            conflict.code = 'RETRY_RECORD_REVISION';
-            throw conflict;
-          }
-          let history = Array.isArray(currentFlock.closureHistory) ? [...currentFlock.closureHistory] : closureHistory;
-          if (previousArchiveSnapshot.exists()) {
-            const previous = previousArchiveSnapshot.data();
-            if (previous.status === 'reaberto' && previous.closedAt) {
-              history.push({
-                cycleId: previous.cycleId || Math.max(1, cycleId - 1),
-                closedAt: previous.closedAt,
-                dataEncerramento: previous.dataEncerramento || null,
-                motivoEncerramento: previous.motivoEncerramento || '',
-                observacaoEncerramento: previous.observacaoEncerramento || '',
-                vazioSanitarioDias: previous.vazioSanitarioDias || null,
-                dataLiberacaoGalpao: previous.dataLiberacaoGalpao || null,
-                linkedRecords: previous.linkedRecords || 0,
-                avesVivasFinal: previous.avesVivasFinal ?? null,
-                viabilidadeFinalPct: previous.viabilidadeFinalPct ?? null
-              });
-            }
-          }
-          const {
-            sales: sourceSales,
-            expenses: sourceExpenses,
-            realizedBalance: sourceBalance,
-            totalCost: sourceTotalCost,
-            custoAquisicao: sourceAcquisition,
-            ...publicFlockData
-          } = currentFlock;
-          const archivedData = {
-            ...publicFlockData,
-            ...operationalSummary,
-            originalId: id,
-            closureHistory: history.slice(-20),
-            status: 'closed',
-            dataEncerramento: summary.dataEncerramento || releaseText || '',
-            closedAt: serverTimestamp(),
+        }
+
+        const {
+          sales: sourceSales,
+          expenses: sourceExpenses,
+          realizedBalance: sourceBalance,
+          totalCost: sourceTotalCost,
+          custoAquisicao: sourceAcquisition,
+          lifecycleStatus: sourceLifecycleStatus,
+          ...publicFlockData
+        } = currentFlock;
+        const archivedData = {
+          ...publicFlockData,
+          ...operationalSummary,
+          originalId: id,
+          closureHistory: history.slice(-20),
+          lifecycleStatus: 'closed',
+          status: 'closed',
+          dataEncerramento: summary.dataEncerramento || releaseText || '',
+          closedAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        };
+        transaction.set(closedRef, archivedData);
+        transaction.set(flockLockRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'flock',
+          flockId: id, cycleId, status: 'closed',
+          revision: currentRevision + 1,
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+        if (canStoreFinancialSummary) {
+          transaction.set(financeRef, {
+            flockId: id,
+            sales: Number(sales || 0),
+            expenses: Number(expenses || 0),
+            realizedBalance: Number(realizedBalance || 0),
+            cycleId,
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid
+          }, { merge: true });
+        }
+        const barn = barnSnapshot.exists() ? barnSnapshot.data() : {};
+        const existingUntil = timestampToMillis(barn.blockedUntil);
+        const requestedUntil = releaseDate ? releaseDate.getTime() : 0;
+        const keepExistingBlock = existingUntil > requestedUntil;
+        transaction.set(barnRef, {
+          tipo: 'manejo', recordLock: true, lockType: 'barn',
+          barnName: safeText(currentFlock.galpao || currentFlock.setor),
+          revision: Number(barn.revision || 0) + 1,
+          blockedUntil: keepExistingBlock ? barn.blockedUntil : (releaseDate || null),
+          blockedByFlockId: keepExistingBlock ? (barn.blockedByFlockId || id) : id,
+          updatedAt: serverTimestamp(), updatedBy: user.uid
+        });
+        if (!taskSnapshot.exists() || taskSnapshot.data().status === 'cancelado') {
+          taskPayload = {
+            type: 'vazio_sanitario',
+            title: 'Vazio sanitário · ' + safeText(currentFlock.nome || currentFlock.codigo || id),
+            date: summary.dataEncerramento || new Date().toISOString().slice(0, 10),
+            releaseDate: releaseText,
+            durationDays: Number(summary.vazioSanitarioDias || 0),
+            flockId: id,
+            cycleId,
+            status: 'pendente',
+            notes: 'Motivo: ' + safeText(summary.motivoEncerramento)
+              + (summary.observacaoEncerramento ? '. ' + safeText(summary.observacaoEncerramento) : ''),
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
           };
-          transaction.set(closedRef, archivedData);
-          transaction.set(flockLockRef, {
-            tipo: 'manejo', recordLock: true, lockType: 'flock',
-            flockId: id, cycleId, status: 'closed',
-            revision: currentRevision + 1,
-            updatedAt: serverTimestamp(), updatedBy: user.uid
-          });
-          if (canStoreFinancialSummary) {
-            transaction.set(financeRef, {
-              flockId: id,
-              sales: Number(sales || 0),
-              expenses: Number(expenses || 0),
-              realizedBalance: Number(realizedBalance || 0),
-              cycleId,
-              updatedAt: serverTimestamp(),
-              updatedBy: user.uid
-            }, { merge: true });
-          }
-          if (barnRef) {
-            const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
-            const existingUntil = timestampToMillis(barn.blockedUntil);
-            const requestedUntil = releaseDate ? releaseDate.getTime() : 0;
-            const keepExistingBlock = existingUntil > requestedUntil;
-            transaction.set(barnRef, {
-              tipo: 'manejo', recordLock: true, lockType: 'barn',
-              barnName: safeText(currentFlock.galpao || currentFlock.setor),
-              revision: Number(barn.revision || 0) + 1,
-              blockedUntil: keepExistingBlock ? barn.blockedUntil : (releaseDate || null),
-              blockedByFlockId: keepExistingBlock ? (barn.blockedByFlockId || id) : id,
-              updatedAt: serverTimestamp(), updatedBy: user.uid
-            });
-          }
-          if (!taskSnapshot.exists() || taskSnapshot.data().status === 'cancelado') {
-            taskPayload = {
-              type: 'vazio_sanitario',
-              title: 'Vazio sanitário · ' + safeText(currentFlock.nome || currentFlock.codigo || id),
-              date: summary.dataEncerramento || new Date().toISOString().slice(0, 10),
-              releaseDate: releaseText,
-              durationDays: Number(summary.vazioSanitarioDias || 0),
-              flockId: id,
-              cycleId,
-              status: 'pendente',
-              notes: 'Motivo: ' + safeText(summary.motivoEncerramento) + (summary.observacaoEncerramento ? '. ' + safeText(summary.observacaoEncerramento) : ''),
-              createdBy: user.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            };
-            transaction.set(taskRef, taskPayload);
-          }
-          transaction.delete(sourceRef);
-        });
-        return { closed: true, cycleId, linkedRecords: currentRows.length, sanitaryTask: taskPayload ? { id: taskRef.id, ...taskPayload } : null };
-      } catch (error) {
-        if (error?.code === 'RETRY_RECORD_REVISION' && attempt < 3) continue;
-        if (error?.code === 'RETRY_FLOCK_VERSION') {
-          throw new Error('O cadastro do lote foi alterado durante o fechamento. Atualize os dados e tente novamente.');
+          transaction.set(taskRef, taskPayload);
         }
-        throw error;
-      }
+        transaction.delete(sourceRef);
+      });
+      return {
+        closed: true, cycleId, linkedRecords: currentRows.length,
+        sanitaryTask: taskPayload ? { id: taskRef.id, ...taskPayload } : null
+      };
+    } catch (error) {
+      // Não deixa lote preso em "closing" quando a validação final falha.
+      await runTransaction(db, async (transaction) => {
+        const current = await transaction.get(sourceRef);
+        if (current.exists() && current.data().lifecycleStatus === 'closing') {
+          transaction.update(sourceRef, {
+            lifecycleStatus: 'active',
+            lifecycleChangedAt: serverTimestamp(),
+            lifecycleChangedBy: user.uid,
+            updatedAt: serverTimestamp()
+          });
+        }
+      }).catch(() => {});
+      throw error;
     }
-    throw new Error('O lote recebeu lançamentos durante o fechamento. Atualize os dados e tente novamente.');
   },
 
   async reopen(farmId, flockId) {
