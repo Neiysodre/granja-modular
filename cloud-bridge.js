@@ -1325,7 +1325,10 @@ const FlocksBridge = {
         throw new Error('Novos lançamentos foram registrados durante a edição. O perfil permaneceu inalterado; atualize o lote.');
       }
       const newBarnName = flockBarnName(data) || flockBarnName(current);
-      const newBarnRef = current.barnLockId && newBarnName === safeText(current.galpao || current.setor)
+      if (!newBarnName && safeText(current.barnLockId)) {
+        throw new Error('Este lote possui uma trava de galpão ativa, mas o nome está vazio. Informe um galpão ou setor válido para não liberar o bloqueio sanitário.');
+      }
+      const newBarnRef = current.barnLockId && newBarnName === flockBarnName(current)
         ? farmDoc(safeFarmId, 'flocks', safeText(current.barnLockId))
         : (newBarnName ? barnRecordLockRef(safeFarmId, newBarnName) : null);
       const oldBarnName = flockBarnName(current);
