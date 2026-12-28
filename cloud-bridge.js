@@ -625,6 +625,48 @@ function isVacancyActive(lockData) {
   return value > Date.now();
 }
 
+function releaseDateMillis(value) {
+  if (typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+    return new Date(value + 'T23:59:59').getTime();
+  }
+  return timestampToMillis(value);
+}
+
+async function findLegacyBarnBlocker(farmId, barnLockId, excludeFlockId = null) {
+  const safeFarmId = assertFarmId(farmId);
+  const [activeSnapshot, closedSnapshot, closedLegacySnapshot] = await Promise.all([
+    getDocs(collection(db, 'farms', safeFarmId, 'flocks')),
+    getDocs(query(collection(db, 'farms', safeFarmId, 'closed_flocks'), where('status', '==', 'closed'))),
+    getDocs(query(collection(db, 'farms', safeFarmId, 'closed_flocks'), where('status', '==', 'encerrado')))
+  ]);
+  const activeBlocker = docsArray(activeSnapshot).find((flock) => {
+    if (flock.recordLock === true
+        || String(flock.id).startsWith('__barn_lock__')
+        || String(flock.id).startsWith('__flock_lock__')
+        || String(flock.id) === String(excludeFlockId || '')
+        || isClosedFlockStatus(flock.status)
+        || String(flock.lifecycleStatus || '').toLowerCase() === 'closed') return false;
+    const ref = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
+    return Boolean(ref && ref.id === barnLockId);
+  });
+  if (activeBlocker) {
+    return { message: 'O galpão ainda está vinculado ao lote ativo/legado "'
+      + safeText(activeBlocker.nome || activeBlocker.codigo || activeBlocker.id)
+      + '". Atualize ou encerre esse lote antes de criar outro.' };
+  }
+  const archived = [...docsArray(closedSnapshot), ...docsArray(closedLegacySnapshot)];
+  const vacancy = archived.find((flock) => {
+    const ref = barnRecordLockRef(safeFarmId, flock.galpao || flock.setor);
+    return ref && ref.id === barnLockId
+      && releaseDateMillis(flock.dataLiberacaoGalpao || flock.releaseDate) > Date.now();
+  });
+  if (vacancy) {
+    const release = safeText(vacancy.dataLiberacaoGalpao || vacancy.releaseDate);
+    return { message: 'O galpão está em vazio sanitário até ' + release + '.' };
+  }
+  return null;
+}
+
 function operationDocumentId(prefix, operationId) {
   const token = safeText(operationId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 90);
   return token ? prefix + token : null;
@@ -1017,6 +1059,8 @@ const FlocksBridge = {
     }
     const barnRef = barnRecordLockRef(safeFarmId, source.galpao || source.setor);
     if (!barnRef) throw new Error('Informe o galpão ou setor para controlar o vazio sanitário.');
+    const legacyBarnBlocker = await findLegacyBarnBlocker(safeFarmId, barnRef.id);
+    if (legacyBarnBlocker) throw new Error(legacyBarnBlocker.message);
     const flockLockRef = flockRecordLockRef(safeFarmId, flockRef.id);
     const acquisitionId = initialCost > 0
       ? operationDocumentId('op_', (data?.idempotencyKey || flockRef.id) + '_acq')
@@ -1120,6 +1164,12 @@ const FlocksBridge = {
     const requestedProfile = data && Object.prototype.hasOwnProperty.call(data, 'perfil')
       ? safeText(data.perfil) : null;
     const currentProfile = safeText(selectedFlock.perfil || 'poedeiras');
+    const selectedBarnName = safeText(data?.galpao || data?.setor || selectedFlock.galpao || selectedFlock.setor);
+    const selectedBarnRef = selectedBarnName ? barnRecordLockRef(safeFarmId, selectedBarnName) : null;
+    if (selectedBarnRef) {
+      const legacyBarnBlocker = await findLegacyBarnBlocker(safeFarmId, selectedBarnRef.id, id);
+      if (legacyBarnBlocker) throw new Error(legacyBarnBlocker.message);
+    }
     if (requestedProfile && requestedProfile !== currentProfile) {
       if (!canViewFinancialsInCurrentContext()) {
         throw new Error('O perfil não pode ser alterado sem acesso ao histórico completo do lote.');
@@ -1658,9 +1708,12 @@ const FlocksBridge = {
       if (actualBarnRef && barn.activeFlockId && barn.activeFlockId !== id) {
         throw new Error('O galpão já está ocupado pelo lote ' + barn.activeFlockId + '. Não é possível reabrir este ciclo nele.');
       }
-      if (actualBarnRef && isVacancyActive(barn)) {
+      const archivedRelease = releaseDateMillis(data.dataLiberacaoGalpao || data.releaseDate);
+      if ((actualBarnRef && isVacancyActive(barn)) || archivedRelease > Date.now()) {
         const blocked = barn.blockedUntil;
-        const blockedDate = blocked?.toDate ? blocked.toDate() : new Date(blocked);
+        const blockedDate = actualBarnRef && isVacancyActive(barn)
+          ? (blocked?.toDate ? blocked.toDate() : new Date(blocked))
+          : new Date(archivedRelease);
         throw new Error('O galpão permanece em vazio sanitário até '
           + blockedDate.toLocaleDateString('pt-BR')
           + '. Não é possível reabrir este lote antes da liberação.');
