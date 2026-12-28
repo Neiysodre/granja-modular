@@ -995,7 +995,7 @@ const FlocksBridge = {
 
     try {
       // O gate bloqueia clientes antigos antes da consulta; registros vinculados nunca são apagados.
-      const linked = await queryRecordsForFlock(safeFarmId, id, true);
+      const linked = await queryRecordsForFlock(safeFarmId, id, canViewFinancialsInCurrentContext());
       if (linked.length) {
         throw new Error('Este lote possui lançamentos vinculados. Encerre o ciclo para preservar o histórico antes de remover o cadastro.');
       }
