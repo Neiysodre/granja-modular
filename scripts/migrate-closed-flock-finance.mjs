@@ -114,6 +114,15 @@ async function main() {
   const farmsSnapshot = await db.collection('farms').get();
   for (const farmDocument of farmsSnapshot.docs) {
     farms += 1;
+    const archivesSnapshot = await farmDocument.ref.collection('closed_flocks').get();
+    for (const archiveDocument of archivesSnapshot.docs) {
+      archives += 1;
+      const result = await migrateArchive(archiveDocument.ref);
+      if (result === 'migrated-with-finance') migratedWithFinance += 1;
+      else if (result === 'migrated-no-finance') migratedWithoutFinance += 1;
+      else if (result === 'already-safe') alreadySafe += 1;
+    }
+
     const activeSnapshot = await farmDocument.ref.collection('flocks').get();
     for (const flockDocument of activeSnapshot.docs) {
       if (flockDocument.id.startsWith('__barn_lock__')
@@ -123,14 +132,7 @@ async function main() {
       if (result === 'migrated-with-finance') activeLotsWithFinance += 1;
     }
 
-    const archivesSnapshot = await farmDocument.ref.collection('closed_flocks').get();
-    for (const archiveDocument of archivesSnapshot.docs) {
-      archives += 1;
-      const result = await migrateArchive(archiveDocument.ref);
-      if (result === 'migrated-with-finance') migratedWithFinance += 1;
-      else if (result === 'migrated-no-finance') migratedWithoutFinance += 1;
-      else if (result === 'already-safe') alreadySafe += 1;
-    }
+
   }
 
   process.stdout.write([
