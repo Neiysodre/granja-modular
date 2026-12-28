@@ -130,8 +130,11 @@ service cloud.firestore {
         && !(get(flockPath(farmId, flockId)).data.get('lifecycleStatus', 'active') in ['closing', 'deleting']);
     }
     function isLegacyFlock(farmId, flockId) {
+      // Documentos da main recebem barnLockId pela migração, mas não lifecycleStatus.
+      // Assim os lançamentos antigos continuam compatíveis somente enquanto o lote
+      // permanecer legado/ativo e não existir um lock de ciclo do cliente novo.
       return flockIsOpen(farmId, flockId)
-        && !get(flockPath(farmId, flockId)).data.keys().hasAny(['lifecycleStatus', 'barnLockId'])
+        && !get(flockPath(farmId, flockId)).data.keys().hasAny(['lifecycleStatus'])
         && !exists(flockLockPath(farmId, flockId));
     }
     function barnIsAvailable(farmId, flockId) {
