@@ -212,6 +212,10 @@ service cloud.firestore {
           && !data.keys().hasAny(['barnLockId'])
           && isLegacyFlock(farmId, flockId))
         || (hasBarnAssignment(data)
+          && !data.keys().hasAny(['barnLockId'])
+          && !resource.data.keys().hasAny(['barnLockId'])
+          && resource.data.get('lifecycleStatus', 'active') in ['closing', 'deleting'])
+        || (hasBarnAssignment(data)
           && barnLockId is string
           && barnLockId != ''
           && existsAfter(barnLockPath(farmId, barnLockId))
