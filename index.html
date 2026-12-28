@@ -1528,6 +1528,7 @@
         farmId: null,
         member: null,
         isAdmin: false,
+        isFarmOwner: false,
         allowedMetrics: [],
         devices: [],
         selectedDeviceUid: null,
@@ -2026,12 +2027,15 @@
         if (!cloudReady()) throw new Error('Firebase não configurado.');
         if (!context || !context.user || !context.farmId) throw new Error('A sessão não possui uma granja vinculada. Verifique a associação do usuário no Firebase.');
         const farmId = context.farmId, member = context.member || {};
-        const [settings, flocks, records, devices] = await Promise.all([
+        const isFarmOwner = context.farm?.ownerId === context.user.uid;
+        const [settings, flocks, closedFlocks, records, sanitary, devices] = await Promise.all([
           GranjaCloud.SettingsBridge.get(farmId), GranjaCloud.FlocksBridge.list(farmId),
-          GranjaCloud.RecordsBridge.list(farmId, member.role === 'owner' || member.canViewFinancials === true, context.isAdmin === true),
+          GranjaCloud.FlocksBridge.listClosed(farmId, isFarmOwner || member.canViewFinancials === true || context.isAdmin === true),
+          GranjaCloud.RecordsBridge.list(farmId, isFarmOwner || member.canViewFinancials === true, context.isAdmin === true),
+          GranjaCloud.SanitaryBridge.list(farmId).catch(() => []),
           GranjaCloud.SensorBridge.listFarmDevices(farmId).catch(() => [])
         ]);
-        state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true;
+        state.farmId = farmId; state.member = member; state.isAdmin = context.isAdmin === true; state.isFarmOwner = isFarmOwner;
         const farmAllowedMetrics = Array.isArray(context.farm?.farmAllowedMetrics)
           ? context.farm.farmAllowedMetrics
           : [];
@@ -2050,7 +2054,7 @@
         const general = settings.general || {};
         state.config = Object.assign({}, general, { granjaNome: general.granjaNome || settings.farm?.name || '', cidade: general.cidade || settings.farm?.city || '' });
         state.profile = ['poedeiras', 'corte'].includes(general.perfil) ? general.perfil : null;
-        state.weather.city = state.config.cidade; state.lotes = flocks; state.registros = records;
+        state.weather.city = state.config.cidade; state.lotes = flocks; state.closedFlocks = closedFlocks.filter(flock => ['closed', 'encerrado'].includes(String(flock.status || '').toLowerCase())); state.registros = records; state.sanitary = sanitary;
         state.user = { id: context.user.uid, name: context.user.displayName || context.user.email || 'Produtor', email: context.user.email || '' };
         state.dataLoading = false; state.dataError = '';
         state.telemetry = { latest: {}, history: [], loading: true, historyLoading: false, error: '' };
@@ -2113,7 +2117,7 @@
       if (telemetryPollingTimer !== null) { clearInterval(telemetryPollingTimer); telemetryPollingTimer = null; }
       if (telemetryUnsubscribe) { telemetryUnsubscribe(); telemetryUnsubscribe = null; }
       state.lotes = []; state.registros = []; state.devices = [];
-      state.member = null; state.isAdmin = false; state.allowedMetrics = [];
+      state.member = null; state.isAdmin = false; state.isFarmOwner = false; state.allowedMetrics = [];
       state.selectedDeviceUid = null; state.selectedMetricKey = null; state.farmId = null; state.route = 'dashboard';
       state.profile = null; state.previewOnly = false; state.config = { granjaNome: '', cidade: '' };
       state.telemetry = { latest: {}, history: [], loading: false, historyLoading: false, error: '' };
@@ -3637,5 +3641,6 @@
     };
   </script>
   <script src="./lot4-ui.js"></script>
+  <script src="./lotes-enhancements.js"></script>
 </body>
 </html>
