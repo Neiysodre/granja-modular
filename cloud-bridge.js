@@ -670,6 +670,8 @@ const RecordsBridge = {
       updatedAt: serverTimestamp()
     };
     delete record.idempotencyKey;
+    delete record.recordLock;
+    delete record.lockType;
 
     if (!flockId) {
       if (!recordId) {
@@ -733,13 +735,16 @@ const RecordsBridge = {
         throw new Error('Lançamento não encontrado.');
       }
       const current = recordSnapshot.data();
+      const safeData = { ...data };
+      delete safeData.recordLock;
+      delete safeData.lockType;
       const currentFlockId = recordFlockId(current);
-      const requestedFlockId = recordFlockId(data);
+      const requestedFlockId = recordFlockId(safeData);
       if (requestedFlockId && requestedFlockId !== currentFlockId) {
         throw new Error('Não é permitido transferir um lançamento entre lotes pela edição.');
       }
       if (!currentFlockId) {
-        transaction.update(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        transaction.update(ref, { ...safeData, updatedBy: user.uid, updatedAt: serverTimestamp() });
         return true;
       }
 
@@ -753,7 +758,7 @@ const RecordsBridge = {
       ]);
       if (!flockSnapshot.exists()) {
         if (closedSnapshot.exists()) throw new Error('O histórico de um lote encerrado é imutável.');
-        transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
         return true;
       }
       const flock = flockSnapshot.data();
@@ -768,7 +773,7 @@ const RecordsBridge = {
           || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
       }
-      transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      transaction.update(ref, { ...safeData, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
       transaction.set(lockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
@@ -1011,6 +1016,9 @@ const FlocksBridge = {
     if (!canViewFinancialsInCurrentContext()) {
       throw new Error('A exclusão do cadastro exige permissão para consultar todos os lançamentos vinculados, inclusive financeiros.');
     }
+    if (!canViewFinancialsInCurrentContext()) {
+      throw new Error('A exclusão do cadastro exige permissão para consultar todos os lançamentos vinculados, inclusive financeiros.');
+    }
     const flockRef = farmDoc(safeFarmId, 'flocks', id);
     const closedRef = farmDoc(safeFarmId, 'closed_flocks', id);
     const lockRef = flockRecordLockRef(safeFarmId, id);
@@ -1035,7 +1043,7 @@ const FlocksBridge = {
 
     try {
       // O gate bloqueia clientes antigos antes da consulta; registros vinculados nunca são apagados.
-      const linked = await queryRecordsForFlock(safeFarmId, id, canViewFinancialsInCurrentContext());
+      const linked = await queryRecordsForFlock(safeFarmId, id, true);
       if (linked.length) {
         throw new Error('Este lote possui lançamentos vinculados. Encerre o ciclo para preservar o histórico antes de remover o cadastro.');
       }
