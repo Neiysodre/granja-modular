@@ -925,7 +925,7 @@ const FlocksBridge = {
       transaction.set(flockLockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: flockRef.id, cycleId: 1, status: 'active',
-        revision: Number(flockLock.revision || 0), updatedAt: serverTimestamp(), updatedBy: user.uid
+        revision: Number(flockLock.revision || 0),\n        lastRecordId: safeText(flockLock.lastRecordId || '__initial__'),\n        lastOperation: flockLock.lastOperation || 'create',\n        updatedAt: serverTimestamp(), updatedBy: user.uid
       });
       if (barnRef) {
         const barn = barnSnapshot?.exists() ? barnSnapshot.data() : {};
@@ -1046,9 +1046,12 @@ const FlocksBridge = {
         });
         transaction.delete(flockRef);
         if (lockSnapshot.exists()) {
+          const lock = lockSnapshot.data();
           transaction.update(lockRef, {
             status: 'deleted',
-            revision: Number(lockSnapshot.data().revision || 0) + 1,
+            revision: Number(lock.revision || 0) + 1,
+            lastRecordId: safeText(lock.lastRecordId || '__initial__'),
+            lastOperation: lock.lastOperation || 'create',
             updatedAt: serverTimestamp(),
             updatedBy: user.uid
           });
@@ -1238,6 +1241,8 @@ const FlocksBridge = {
           tipo: 'manejo', recordLock: true, lockType: 'flock',
           flockId: id, cycleId, status: 'closed',
           revision: currentRevision + 1,
+          lastRecordId: safeText(currentLock.lastRecordId || '__initial__'),
+          lastOperation: currentLock.lastOperation || 'create',
           updatedAt: serverTimestamp(), updatedBy: user.uid
         });
         if (canStoreFinancialSummary) {
@@ -1389,6 +1394,8 @@ const FlocksBridge = {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: id, cycleId: currentCycleId, status: 'active',
         revision: Number(lock.revision || 0) + 1,
+        lastRecordId: safeText(lock.lastRecordId || '__initial__'),
+        lastOperation: lock.lastOperation || 'create',
         updatedAt: serverTimestamp(), updatedBy: user.uid
       });
       if (actualBarnRef) {
