@@ -863,6 +863,8 @@ const FlocksBridge = {
       const lockSnapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
       const oldBarnKey = oldBarnRef?.path || '';
       const newBarnKey = newBarnRef?.path || '';
+      const oldBarnName = safeText(current.galpao || current.setor);
+      const newBarnName = safeText(data?.galpao || data?.setor || current.galpao || current.setor);
       for (let index = 0; index < refs.length; index += 1) {
         const snap = lockSnapshots[index];
         if (refs[index].path === newBarnKey && newBarnKey !== oldBarnKey && snap.exists() && isVacancyActive(snap.data())) {
@@ -874,7 +876,7 @@ const FlocksBridge = {
         const lock = lockSnapshots[index].exists() ? lockSnapshots[index].data() : {};
         transaction.set(ref, {
           tipo: 'manejo', recordLock: true, lockType: 'barn',
-          barnName: ref.path === newBarnKey ? safeText(data.galpao || data.setor) : safeText(current.galpao || current.setor),
+          barnName: ref.path === newBarnKey ? newBarnName : oldBarnName,
           revision: Number(lock.revision || 0) + 1,
           blockedUntil: lock.blockedUntil || null,
           blockedByFlockId: lock.blockedByFlockId || null,
