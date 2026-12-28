@@ -16,6 +16,16 @@
     let source = rawSource.replace(exportNeedle, exportNeedle + 'editFlock,');
     // O pacote legado continha um fetchLive antigo que sobrescrevia o WeatherService
     // completo definido em index.html após a inicialização do módulo.
+    const cancelEditAnchor = '  const Lot4 = {';
+    const cancelEditFunction = `  function cancelEditRecord() {
+    state.editRecordId = null;
+    GM.renderApp();
+  }
+`;
+    if (!source.includes(cancelEditAnchor)) throw new Error('Ponto de integração do cancelamento de edição não encontrado.');
+    if (!/\bfunction\s+cancelEditRecord\s*\(/.test(source)) {
+      source = source.replace(cancelEditAnchor, cancelEditFunction + cancelEditAnchor);
+    }
     const legacyWeatherStart = source.indexOf('  Services.WeatherService.fetchLive=');
     if (legacyWeatherStart >= 0) {
       const legacyWeatherEnd = source.indexOf('  async function saveLayers(){', legacyWeatherStart);
