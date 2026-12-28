@@ -677,11 +677,6 @@ const RecordsBridge = {
     const user = requireCurrentUser();
     const safeFarmId = assertFarmId(farmId);
     const ref = farmDoc(safeFarmId, 'records', safeText(recordId));
-    const requestedFlockId = recordFlockId(data);
-    if (!requestedFlockId) {
-      await updateDoc(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
-      return true;
-    }
     return runTransaction(db, async (transaction) => {
       const recordSnapshot = await transaction.get(ref);
       if (!recordSnapshot.exists() || recordSnapshot.data().recordLock === true) {
@@ -689,8 +684,13 @@ const RecordsBridge = {
       }
       const current = recordSnapshot.data();
       const currentFlockId = recordFlockId(current);
-      if (currentFlockId !== requestedFlockId) {
+      const requestedFlockId = recordFlockId(data);
+      if (requestedFlockId && requestedFlockId !== currentFlockId) {
         throw new Error('Não é permitido transferir um lançamento entre lotes pela edição.');
+      }
+      if (!currentFlockId) {
+        transaction.update(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
+        return true;
       }
       const flockRef = farmDoc(safeFarmId, 'flocks', currentFlockId);
       const lockRef = flockRecordLockRef(safeFarmId, currentFlockId);
@@ -711,7 +711,7 @@ const RecordsBridge = {
           || (recordCycleId === null ? !legacyRecordIsCurrent : recordCycleId !== currentCycleId)) {
         throw new Error('Este lançamento pertence a um ciclo encerrado e não pode ser alterado.');
       }
-      transaction.update(ref, { ...data, updatedBy: user.uid, updatedAt: serverTimestamp() });
+      transaction.update(ref, { ...data, flockId: currentFlockId, updatedBy: user.uid, updatedAt: serverTimestamp() });
       transaction.set(lockRef, {
         tipo: 'manejo', recordLock: true, lockType: 'flock',
         flockId: currentFlockId, cycleId: currentCycleId, status: 'active',
