@@ -1357,6 +1357,8 @@ const FlocksBridge = {
         sales: null,
         expenses: null,
         realizedBalance: null,
+        financiallySanitized: true,
+        financialSanitizedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
       transaction.set(flockLockRef, {
