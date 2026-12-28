@@ -242,6 +242,19 @@ service cloud.firestore {
           && request.resource.data.lastOperation in ['create', 'update', 'delete']
           && request.resource.data.updatedBy == request.auth.uid);
     }
+    function barnAssignmentNotRemoved(farmId, flockId, data) {
+      let oldBarnId = resource.data.get('barnLockId', '');
+      let newBarnId = data.get('barnLockId', '');
+      return (!hasBarnAssignment(resource.data) && oldBarnId == '')
+        || (hasBarnAssignment(data)
+          && newBarnId is string
+          && newBarnId != ''
+          && (
+            newBarnId == oldBarnId
+            || !exists(barnLockPath(farmId, oldBarnId))
+            || getAfter(barnLockPath(farmId, oldBarnId)).data.get('activeFlockId', '') != flockId
+          ));
+    }
     function validLifecycleTransition(flockId) {
       let previousStatus = resource.data.get('status', 'active');
       let nextStatus = request.resource.data.get('status', previousStatus);
@@ -273,6 +286,7 @@ service cloud.firestore {
       return canManageFlockData(farmId)
         && validLifecycleTransition(flockId)
         && barnAssignmentIsSafe(farmId, flockId, request.resource.data)
+        && barnAssignmentNotRemoved(farmId, flockId, request.resource.data)
         && publicFlockFinanceIsSafe(request.resource.data)
         && managerFlockLockUpdateIsValid(flockId);
     }
