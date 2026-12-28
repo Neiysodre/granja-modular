@@ -1457,25 +1457,40 @@ const FlocksBridge = {
     const financeRef = farmDoc(safeFarmId, 'closed_flock_finance', id);
     const markerRef = lifecycleLockRef(safeFarmId, 'archive_' + id);
 
+    // Fixe a versão que o usuário efetivamente selecionou antes da transação.
+    const selectedArchiveSnapshot = await getDoc(closedRef);
+    if (!selectedArchiveSnapshot.exists() || selectedArchiveSnapshot.data().status !== 'closed') {
+      throw new Error('Arquivo do lote não encontrado ou já reaberto.');
+    }
+    const selectedArchive = selectedArchiveSnapshot.data();
+    const selectedUpdatedAt = timestampToMillis(selectedArchive.updatedAt);
+    const selectedClosedAt = timestampToMillis(selectedArchive.closedAt);
+    const selectedCycleId = Number(selectedArchive.cycleId || 1);
+
     await runTransaction(db, async (transaction) => {
       const [closedSnapshot, activeSnapshot, markerSnapshot] = await Promise.all([
         transaction.get(closedRef), transaction.get(activeRef), transaction.get(markerRef)
       ]);
       if (!closedSnapshot.exists()) throw new Error('Arquivo do lote não encontrado.');
-      if (closedSnapshot.data().status !== 'closed') {
+      const archive = closedSnapshot.data();
+      if (archive.status !== 'closed') {
         throw new Error('Somente um ciclo encerrado pode ser excluído.');
       }
       if (activeSnapshot.exists()) {
-        throw new Error('O lote foi reaberto ou possui um ciclo ativo; o histórico não será excluído.');
+        throw new Error('O lote foi reaberto; o histórico não será excluído.');
       }
-      const archive = closedSnapshot.data();
+      if (timestampToMillis(archive.updatedAt) !== selectedUpdatedAt
+          || timestampToMillis(archive.closedAt) !== selectedClosedAt
+          || Number(archive.cycleId || 1) !== selectedCycleId) {
+        throw new Error('O arquivo mudou depois que a exclusão foi solicitada. Atualize a lista e confirme novamente.');
+      }
       const existingMarker = markerSnapshot.exists() ? markerSnapshot.data() : {};
       if (existingMarker.expectedUpdatedAt
-          && timestampToMillis(existingMarker.expectedUpdatedAt) === timestampToMillis(archive.updatedAt)) {
+          && timestampToMillis(existingMarker.expectedUpdatedAt) === selectedUpdatedAt) {
         throw new Error('Esta versão do arquivo já foi excluída.');
       }
-      // Marker tombstone + delete dentro da mesma transação. Reopen/close concorrentes
-      // alteram o arquivo lido e forçam retry/recusa em vez de apagar uma versão nova.
+      // A transação só pode apagar a versão previamente selecionada. Uma reabertura
+      // ou novo fechamento muda updatedAt/closedAt/cycleId e invalida esta tentativa.
       transaction.set(markerRef, {
         action: 'delete_closed_archive',
         flockId: id,
