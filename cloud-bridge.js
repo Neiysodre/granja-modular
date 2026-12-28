@@ -1539,6 +1539,7 @@ const FlocksBridge = {
     const activeRef = farmDoc(safeFarmId, 'flocks', id);
     const flockLockRef = flockRecordLockRef(safeFarmId, id);
     const user = requireCurrentUser();
+    let reopenedCycleId = 1;
     const reopened = await runTransaction(db, async (transaction) => {
       const [closedSnapshot, activeSnapshot, flockLockSnapshot] = await Promise.all([
         transaction.get(closedRef),
@@ -1550,6 +1551,7 @@ const FlocksBridge = {
       const data = closedSnapshot.data();
       if (data.status === 'reaberto') throw new Error('Este lote já foi reaberto.');
       const currentCycleId = Number(data.cycleId || 1);
+      reopenedCycleId = currentCycleId;
       // Reabrir desfaz o encerramento do mesmo grupo; não cria novo ciclo nem zera idade/aves.
       const restored = { ...data };
       [
@@ -1660,13 +1662,13 @@ const FlocksBridge = {
         collection(db, 'farms', safeFarmId, 'sanitary'),
         where('flockId', '==', id)
       ));
-      const deterministicTaskId = 'void_' + id + '_' + currentCycleId;
+      const deterministicTaskId = 'void_' + id + '_' + reopenedCycleId;
       const pendingLegacy = taskSnapshot.docs.filter((snapshot) => {
         const task = snapshot.data();
         return snapshot.id !== deterministicTaskId
           && task.type === 'vazio_sanitario'
           && task.status === 'pendente'
-          && (task.cycleId === undefined || Number(task.cycleId) === currentCycleId);
+          && (task.cycleId === undefined || Number(task.cycleId) === reopenedCycleId);
       });
       for (let offset = 0; offset < pendingLegacy.length; offset += 400) {
         const batch = writeBatch(db);
