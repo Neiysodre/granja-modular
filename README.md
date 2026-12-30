@@ -133,9 +133,9 @@ As regras devem ser avaliadas com contas de proprietário, operador, membros com
 
 ### Migração financeira de dados legados
 
-O script **scripts/migrate-closed-flock-finance.mjs** é uma ferramenta administrativa opcional para tratar documentos antigos que ainda tenham campos financeiros no documento público do lote encerrado. Ele requer ambiente Node compatível, projeto Firebase e credenciais administrativas fornecidas localmente por Application Default Credentials / Service Account.
+O script **scripts/migrate-closed-flock-finance.mjs** é uma ferramenta administrativa opcional que percorre os arquivos em `closed_flocks` e os lotes ativos em `flocks`. Ele transfere/preenche os campos financeiros ausentes em `closed_flock_finance`, sanitiza os campos financeiros nos documentos de origem e também faz backfill do identificador e dos documentos de lock de galpão `__barn_lock__*` quando há `galpao` ou `setor` válido. O script verifica conflitos de ocupação e bloqueio sanitário antes de reconstruir locks de lotes ativos.
 
-O script não é executado automaticamente pelo frontend e não deve ser usado sem backup, revisão do escopo e validação dos resultados. Nunca versione a chave privada da Service Account.
+Para executar, requer Node.js, acesso administrativo de leitura/escrita ao Firestore e as variáveis locais `FIREBASE_PROJECT_ID` (ou `GCLOUD_PROJECT`) e `GOOGLE_APPLICATION_CREDENTIALS`, apontando para uma credencial de Service Account. O script não é executado automaticamente pelo frontend. Faça backup, revise o escopo e valide os resultados antes de executá-lo; nunca versione nem compartilhe o arquivo de credenciais.
 
 ## 5. Cloudflare Worker e Cloudinary
 
@@ -144,7 +144,7 @@ O Worker está em **worker/src/index.js**, com configuração em **worker/wrangl
 ### Responsabilidades implementadas no código
 
 - Verificar Firebase ID Tokens enviados no cabeçalho de autorização.
-- Confirmar se o usuário pertence à granja solicitada ou se possui acesso administrativo de plataforma.
+- Confirmar se o usuário é membro da granja com papel `owner` ou `operator`, ou se possui um documento `platform_admins/{uid}` ativo (`active: true`). Outros papéis de membro não são autorizados por esse fluxo do Worker.
 - Verificar a origem CORS permitida.
 - Gerar assinatura para upload Cloudinary.
 - Distribuir alertas por canais configurados, incluindo ntfy, Discord e WhatsApp.
@@ -162,21 +162,21 @@ A rotina agendada consulta dispositivos ativos, considera o tempo desde o últim
 
 ### Configuração externa necessária
 
-A implantação requer configurar o projeto Cloudflare e os secrets correspondentes. Entre os nomes de variáveis/secrets usados pelo código estão:
+A implantação requer configurar o projeto Cloudflare e os bindings corretos. Não confunda variáveis comuns com secrets:
 
-- Cloudinary: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` e `CLOUDINARY_API_SECRET`.
-- Monitoramento Firebase: `FIREBASE_PROJECT_ID`, `GOOGLE_SA_EMAIL` e `GOOGLE_SA_PRIVATE_KEY`.
-- ntfy: `NTFY_TOPIC`.
-- Discord: `DISCORD_WEBHOOK_URL`.
-- WhatsApp: `WA_PHONE_NUMBER_ID`, `WA_ACCESS_TOKEN` e `WA_TO`.
+- O bloco `[vars]` de `worker/wrangler.toml` contém configurações **não secretas** versionadas, como `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS`, `ALLOW_LOCALHOST`, `OFFLINE_TIMEOUT_MIN`, `ALERT_COOLDOWN_MIN` e as opções de versão/modo/modelo/idioma do template WhatsApp. Ajuste esses valores para cada ambiente.
+- O Worker também precisa de identificadores e configurações de serviço, como `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `GOOGLE_SA_EMAIL`, `WA_PHONE_NUMBER_ID` e `WA_TO`; configure-os como variáveis quando apropriado.
+- Valores privados devem ser configurados em **Cloudflare Secrets**, nunca no Git: principalmente `CLOUDINARY_API_SECRET`, `GOOGLE_SA_PRIVATE_KEY`, `NTFY_TOPIC`, `DISCORD_WEBHOOK_URL` e `WA_ACCESS_TOKEN`.
 
-Os valores dessas variáveis devem ser configurados no ambiente seguro do Cloudflare, nunca publicados neste repositório ou inseridos em mensagens. Ajuste também as origens CORS para o domínio efetivo do frontend.
+O nome de cada binding precisa corresponder ao código de `worker/src/index.js`. Não coloque chaves privadas, tokens de canal, webhooks ou credenciais de Service Account no `wrangler.toml`, no frontend ou em mensagens. Ajuste também as origens CORS para o domínio efetivo do frontend.
 
-### Limite de privacidade dos anexos
+### Limite de privacidade e ciclo de vida dos anexos
 
 Os uploads novos usam o tipo de entrega padrão **upload** do Cloudinary. Portanto, a URL do arquivo pode ser acessada por qualquer pessoa que a obtenha. A autenticação do Firestore protege o vínculo e os metadados do anexo no registro, mas não torna o objeto Cloudinary privado.
 
-O fluxo atual limita cada arquivo a **5 MB**. Imagens são redimensionadas no navegador e enviadas como JPEG; PDFs permanecem no formato original. A interface aceita URLs HTTPS do domínio Cloudinary para abertura.
+O fluxo atual limita cada arquivo a **5 MB**. Imagens são redimensionadas no navegador e enviadas como JPEG; PDFs permanecem no formato original. A interface só abre anexos Cloudinary por HTTPS no host `res.cloudinary.com` (URL com prefixo `https://res.cloudinary.com`).
+
+Excluir um lançamento no Firestore **não apaga automaticamente o arquivo do Cloudinary**. O objeto permanece armazenado e precisa de uma política/processo separado de retenção e limpeza; a exclusão do registro não deve ser interpretada como exclusão segura do arquivo.
 
 **Não trate os anexos como privados.** Não envie documentos com dados pessoais ou financeiros sensíveis enquanto não houver entrega privada/autenticada e URLs temporárias assinadas efetivamente configuradas e homologadas.
 
@@ -206,7 +206,7 @@ Apresenta despesas, vendas, saldos e simulações de cenário. A visualização 
 
 ### Alertas e sensores
 
-Exibe dados de telemetria, situação de comunicação dos dispositivos, configuração de relés, comandos desejados e informações de retorno. O comando enviado a um relé **não comprova seu acionamento físico**; a confirmação depende de uma leitura de retorno confiável.
+Exibe dados de telemetria, situação de comunicação dos dispositivos, configuração de relés, comandos desejados e informações de retorno. O comando enviado a um relé **não comprova seu acionamento físico**; a confirmação depende de uma leitura de retorno confiável. A configuração atual declara `relayTransport: "firestore"`; não há adaptador EMQX ativo. O código mantém um ponto de extensão para EMQX, mas o adaptador da Fase 2 ainda não foi implementado/configurado.
 
 ### Ração
 
@@ -251,11 +251,11 @@ Intervalos padrão descritos no firmware:
 | Operação | Intervalo |
 |---|---:|
 | Atualização de configuração do dispositivo | 10 minutos |
-| Métricas atuais e heartbeat | 2 minutos |
-| Histórico por métrica | 5 minutos |
+| Métricas atuais e heartbeat | 2 minutos; muda automaticamente para 5 minutos quando há mais de 6 métricas habilitadas |
+| Histórico por métrica | Uma gravação por janela de 5 minutos |
 | Renovação do Firebase ID Token | 45 minutos |
 
-O histórico usa identificadores determinísticos por dispositivo, métrica e janela de tempo para reduzir colisões de gravação.
+A seleção do intervalo de telemetria pode ser forçada para 5 minutos compilando com `FORCE_FIVE_MIN_INTERVAL=1`; o comentário do firmware recomenda esse modo ao habilitar 12 métricas ou usar duas ou mais placas na mesma granja. Com a configuração automática, a mudança ocorre quando `enabledMetricCount > 6`. O histórico usa identificadores determinísticos por dispositivo, métrica e janela de tempo para reduzir colisões. O último bucket histórico salvo (`lastHistoryBucket`) é persistido em NVS pelo namespace `granja-fw`, chave `historyBucket`, após um commit de histórico bem-sucedido, evitando repetir a mesma janela após reinicialização.
 
 ### Modos de operação: teste e sensor
 
@@ -296,9 +296,9 @@ A interface ocultar um botão ou uma tela não é mecanismo de segurança sufici
 
 ### Segregação financeira
 
-Os dados financeiros de lotes encerrados são separados na subcoleção/documento protegido **closed_flock_finance**. As regras restringem a leitura financeira aos usuários autorizados e protegem os campos financeiros dos documentos públicos de lotes e arquivos.
+Os dados financeiros de lotes encerrados são separados na subcoleção/documento protegido **closed_flock_finance**. As regras restringem a leitura financeira aos usuários autorizados e protegem os campos financeiros dos documentos de lotes ativos e arquivos encerrados que podem ser acessados por membros sem permissão financeira. A consulta pública é separada e restrita aos documentos publicados em **public_trace**.
 
-A segregação precisa ser mantida em qualquer alteração futura de registros, fechamento, reabertura, exclusão ou migração de dados.
+A segregação precisa ser mantida em qualquer alteração futura de registros, fechamento, reabertura, exclusão ou migração de dados. O termo “público” não deve ser usado para esses documentos acessíveis a membros: a coleção de consulta realmente pública é **public_trace**, com campos explicitamente permitidos pelas regras.
 
 ### Locks e concorrência
 
@@ -359,11 +359,11 @@ Na arquitetura atual do frontend, a autenticação e os dados operacionais usam 
 
 ### Compatibilidade de anexos antigos
 
-A interface conserva compatibilidade de leitura com metadados de anexos legados do Supabase presentes em registros antigos, para que arquivos históricos ainda possam ser localizados e abertos/baixados pelo fluxo compatível.
+A interface pode preservar e exibir metadados/caminhos de anexos legados do Supabase que continuam gravados em registros antigos. Entretanto, o frontend atual não carrega o SDK JavaScript do Supabase nem `supabase-config.js`; por isso, o cliente Supabase legado não é inicializado e as ações de baixar ou excluir arquivos diretamente no Supabase Storage **não funcionam atualmente**. Reativar essas operações exigiria reintegrar e configurar explicitamente o cliente legado.
 
 No legado, o limite documentado era de **10 MB por arquivo**, com tipos de imagem e PDF permitidos pelo Storage antigo. Esse limite não se aplica aos novos uploads Cloudinary, que possuem limite atual de 5 MB.
 
-A compatibilidade de leitura não significa que novos anexos sejam enviados ao Supabase nem que os arquivos antigos tenham sido migrados para o Cloudinary.
+A compatibilidade de metadados não significa que novos anexos sejam enviados ao Supabase, que o armazenamento antigo esteja operacional no frontend atual ou que arquivos tenham sido migrados para o Cloudinary.
 
 ### Dados e contas
 
@@ -383,7 +383,7 @@ Toda avaliação do projeto deve distinguir implementação no código, validaç
 | Cloudinary | Assinatura e fluxo de upload implementados | Fluxo e metadados foram revisados em PRs | Upload real e política de entrega precisam de teste no serviço |
 | Open-Meteo / Windy | Consulta, widget e modal implementados | Parser, estruturas e código foram inspecionados | Disponibilidade e renderização devem ser testadas no navegador |
 | ESP32 Firebase | Pipeline, autenticação e gravação previstos no firmware | Código e geração de dados de teste podem ser avaliados | Sensores físicos ainda não estão implementados nas funções de leitura |
-| Relés | Interface e estrutura de comandos/retorno | Fluxos podem ser inspecionados | Acionamento e confirmação exigem hardware e telemetria reais |
+| Relés | Transporte atual configurado como `firestore`; adaptador EMQX da Fase 2 ainda não implementado | Fluxos podem ser inspecionados | Acionamento e confirmação exigem hardware e telemetria reais |
 | PWA Android | Manifesto e ajustes mobile presentes | Manifesto e scripts tiveram verificações estáticas em PRs | Instalação e comportamento precisam de teste físico |
 | Offline | Não implementado por Service Worker | Ausência de Service Worker identificada no código atual | Não há homologação offline a declarar |
 
